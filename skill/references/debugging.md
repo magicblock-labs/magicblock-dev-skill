@@ -203,7 +203,7 @@ delegation but the selected ER endpoint lacks a delegated, mutable clone.
     --data '{"jsonrpc":"2.0","id":1,"method":"getVersion"}'
   ```
 
-  Fix for a mismatch: move to `0.18.0` (npm dist-tag `legacy`) to keep older Anchor/Solana
+  Fix for a mismatch: move to `0.18.1` (npm dist-tag `legacy`) to keep older Anchor/Solana
   dependencies, or when any ER the app uses still runs 1.x. It reads both log formats. Move to
   `0.20.0` (`latest`) for a new integration that only uses 2.0 ERs. 0.17.x can upgrade to 0.20.0
   directly, with no 0.18 step. The npm packages of both lines have the same dependencies; the Rust

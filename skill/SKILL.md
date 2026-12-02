@@ -1,6 +1,6 @@
 ---
 name: magicblock
-description: Build and debug MagicBlock apps on Solana. Covers Ephemeral Rollups for gasless, real-time, low-latency, high-frequency transactions (games, trading, payments, social); private execution and private SPL payments (PER/TEE); verifiable randomness (VRF); price feeds; cranks and scheduled tasks; session keys; and delegate, commit, and undelegate flows. Use when a Solana app needs gasless or high-throughput transactions, an onchain game, private or confidential transfers, onchain randomness, or automation, even if MagicBlock is not named. Also use for MagicBlock integration, settlement, and production troubleshooting.
+description: Build and debug MagicBlock apps on Solana. Covers Ephemeral Rollups for gasless, real-time, low-latency, high-frequency transactions (games, trading, payments, social); private execution and private SPL payments (PER/TEE); verifiable randomness (VRF); price feeds; Hydra cranks and scheduled tasks; session keys; and delegate, commit, and undelegate flows. Use when a Solana app needs gasless or high-throughput transactions, an onchain game, private or confidential transfers, onchain randomness, or automation, even if MagicBlock is not named. Also use for MagicBlock integration, settlement, and production troubleshooting.
 ---
 
 # MagicBlock Development Skill
@@ -137,9 +137,11 @@ devnet-as report `core 2.0.4` (commit `c168204`, the `v2.0.4` tag). devnet-tee a
 (as, as-tyo, eu, sa, us, mainnet-tee) report `magicblock-core 1.1.1` but run V1 branch head
 `8886db2`, not the `v1.1.1` tag. `8886db2` differs from the tag in the fee-vault commit fee and in
 the no-vault limit on `commit_finalize`; see
-[fees-and-commit-economics.md](references/fees-and-commit-economics.md). 2.0 moves scheduled tasks to
-Hydra and changes the commit receipt log ([cranks.md](references/cranks.md),
-[delegation.md](references/delegation.md)). This skill's 2.0 behavior was verified on `v2.0.0`
+[fees-and-commit-economics.md](references/fees-and-commit-economics.md). SDK `0.18.1` deprecates
+legacy Magic Program cranks (`ScheduleTask` / `crank_signer_pda`) in favor of Hydra cranks with
+`require_hydra_crank`, and validator 2.0 changes the commit receipt log
+([cranks.md](references/cranks.md), [delegation.md](references/delegation.md)). This skill's 2.0
+behavior was verified on `v2.0.0`
 (`9456c18`); v2.0.1 through v2.0.4 change no scheduling, intent, or fee code. Check `getVersion` on
 the target ER before relying on either behavior: 2.0 reports `core`, 1.x reports `magicblock-core`.
 
@@ -255,7 +257,7 @@ For unexpected RPC, routing, oracle, or transaction errors that could be service
 
 ### 6. Add appropriate features
 
-- Cranks for recurring automated transactions (SDK `crank` feature; see [cranks.md](references/cranks.md) for Hydra and validator 2.0 changes)
+- Hydra cranks for recurring automated transactions (SDK `0.18.1+` `crank` feature with `require_hydra_crank`; do not use deprecated Magic Program cranks, see [cranks.md](references/cranks.md))
 - VRF for verifiable randomness in games/lotteries
 - Private payments API for private transfers and swaps
 - Pricing Oracle for verified external market data
@@ -287,7 +289,7 @@ When you implement changes, provide:
 - Topping up a delegated account with lamports: [lamports-topup.md](references/lamports-topup.md)
 - Ephemeral SPL Token lifecycle (deposit, transfer, app-program CPI, undelegate, withdraw, Magic ATAs, devnet/mainnet deployment status): [ephemeral-spl-token.md](references/ephemeral-spl-token.md)
 - TypeScript frontend setup: [typescript-setup.md](references/typescript-setup.md)
-- Cranks (scheduled tasks): [cranks.md](references/cranks.md)
+- Hydra cranks (scheduled tasks; legacy Magic Program cranks deprecated): [cranks.md](references/cranks.md)
 - VRF (randomness): [vrf.md](references/vrf.md)
 - Pricing Oracle (feed identity, freshness, and safe consumption): [pricing-oracle.md](references/pricing-oracle.md)
 - Session Keys (scoped temporary authority): [session-keys.md](references/session-keys.md)

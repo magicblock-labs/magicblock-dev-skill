@@ -19,14 +19,14 @@ updates state.
 
 ## Dependencies
 
-In SDK 0.17 and later (snapshot `0.18.0`, verified 2026-11-19), VRF is exposed through the
+In SDK 0.17 and later (snapshot `0.18.1`, verified 2026-12-02), VRF is exposed through the
 main SDK behind its `vrf` feature: `ephemeral_rollups_sdk::vrf` and
 `anchor::{vrf, vrf_callback}` do not exist without it. Anchor programs do not need a direct
 `ephemeral-vrf-sdk` dependency (the SDK re-exports `ephemeral-vrf-sdk` at the same version).
 
 ```toml
 [dependencies]
-ephemeral-rollups-sdk = { version = "0.18.0", features = ["anchor", "vrf"] }
+ephemeral-rollups-sdk = { version = "0.18.1", features = ["anchor", "vrf"] }
 ```
 
 Use the scoped API below: `ephemeral_rollups_sdk::vrf`,

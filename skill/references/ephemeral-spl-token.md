@@ -20,9 +20,9 @@ Sources of truth:
    `gasless-starter/anchor` (2026-11-11) shows gasless deposits and withdrawals through the Payments
    API (a tip jar that charges a 0.20 USDC relay fee).
 
-SDK version example: Rust `ephemeral-rollups-sdk` **0.18.0** with Anchor **1.0.2** for modern Anchor
-programs. This file's TypeScript snippets use `@magicblock-labs/ephemeral-rollups-sdk` **0.18.0**
-(npm dist-tag `legacy`, verified 2026-11-19). 0.18.x supports validator 1.x and 2.0; the registries'
+SDK version example: Rust `ephemeral-rollups-sdk` **0.18.1** with Anchor **1.0.2** for modern Anchor
+programs. This file's TypeScript snippets use `@magicblock-labs/ephemeral-rollups-sdk` **0.18.1**
+(npm dist-tag `legacy`, verified 2026-12-02). 0.18.x supports validator 1.x and 2.0; the registries'
 `latest` (0.20.0) is the 2.0-only line, and its `GetCommitmentSignature` fails on every 1.x ER, which today means devnet-tee and mainnet (see
 [resources.md](resources.md#sdk-lines)). Magic ATA
 destinations, the encrypted-destination private base→ephemeral route, and `magicAtaSource`
@@ -136,7 +136,7 @@ file applies only to Model A.
 {
   "dependencies": {
     "@coral-xyz/anchor": "0.32.1",
-    "@magicblock-labs/ephemeral-rollups-sdk": "0.18.0",
+    "@magicblock-labs/ephemeral-rollups-sdk": "0.18.1",
     "@solana/spl-token": "^0.4.14"
   }
 }
@@ -393,7 +393,7 @@ Cargo dependencies (snapshot):
 ```toml
 anchor-lang = { version = "1.0.2", features = ["init-if-needed"] }
 anchor-spl = { version = "1.0.2" }
-ephemeral-rollups-sdk = { version = "0.18.0", features = ["anchor"] }
+ephemeral-rollups-sdk = { version = "0.18.1", features = ["anchor"] }
 ```
 
 Calling it from the client — the transaction targets the **ER endpoint**, so

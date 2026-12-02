@@ -2,7 +2,7 @@
 
 ## Dependencies
 
-SDK version example, verified 2026-11-19 against npm `0.18.0` (dist-tag `legacy`). npm `latest` is
+SDK version example, verified 2026-12-02 against npm `0.18.1` (dist-tag `legacy`). npm `latest` is
 `0.20.0`, the validator 2.0 line, whose `GetCommitmentSignature` throws on the logs of every 1.x ER;
 do not install `@latest` for mainnet or the TEE ERs, which run 1.x. Keep the target repo's existing compatible package line
 unless the task is an explicit migration; see [resources.md](resources.md#sdk-lines).
@@ -11,7 +11,7 @@ unless the task is an explicit migration; see [resources.md](resources.md#sdk-li
 {
   "dependencies": {
     "@coral-xyz/anchor": "0.32.1",
-    "@magicblock-labs/ephemeral-rollups-sdk": "0.18.0"
+    "@magicblock-labs/ephemeral-rollups-sdk": "0.18.1"
   }
 }
 ```

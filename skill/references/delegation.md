@@ -4,7 +4,7 @@
 
 ### Dependencies
 
-SDK version example, verified 2026-11-19 against crates.io `0.18.0`, the line that supports
+SDK version example, verified 2026-12-02 against crates.io `0.18.1`, the line that supports
 validator 1.x and 2.0. crates.io latest `0.20.0` is the 2.0-only line, so `cargo add` without a
 version is wrong for mainnet and the TEE ERs, which run 1.x; see [resources.md](resources.md#sdk-lines). Before changing a
 real project, inspect its existing manifests; keep the project's versions unless the task explicitly
@@ -14,16 +14,16 @@ requests an upgrade.
 # Cargo.toml
 [dependencies]
 anchor-lang = { version = "1.0.2", features = ["init-if-needed"] }
-ephemeral-rollups-sdk = { version = "0.18.0", features = ["anchor"] }
+ephemeral-rollups-sdk = { version = "0.18.1", features = ["anchor"] }
 
 # Anchor line is selected by the SDK feature flag:
 #   "anchor"        → Anchor 1.x
 #   "anchor-compat" → Anchor >=0.28,<1.0 (0.18.x and earlier)
 # Add the access-control feature for Private Ephemeral Rollups (PER)
-# ephemeral-rollups-sdk = { version = "0.18.0", features = ["anchor", "access-control"] }
+# ephemeral-rollups-sdk = { version = "0.18.1", features = ["anchor", "access-control"] }
 ```
 
-SDK `0.18.0` feature flags (`0.17.3` has the same set without `magic-accounts`):
+SDK `0.18.1` feature flags (`0.17.3` has the same set without `magic-accounts`):
 
 | Feature | Enables |
 |---|---|
@@ -35,7 +35,7 @@ SDK `0.18.0` feature flags (`0.17.3` has the same set without `magic-accounts`):
 | `spl` | `spl` module (eSPL builders), `anchor::EsplProgram`; also enables `encryption` and `instruction` |
 | `instruction` | Re-exports `dlp_api::instruction_builder` as `ephemeral_rollups_sdk::instruction_builder` |
 | `vrf` | `vrf` module, `anchor::{vrf, vrf_callback}` |
-| `crank` | `crank` module (Hydra crank CPIs plus the deprecated legacy scheduling CPIs) |
+| `crank` | `crank::hydra` creation, cancellation, PDA helpers, and `require_hydra_crank` verification (0.18.1+); legacy Magic Program CPIs are deprecated |
 | `anchor-debug` | Anchor debug logging |
 | `magic-accounts` | `magic_accounts` module (0.18.0; pulls `magicblock-magic-program-api` `2.0.0`) |
 

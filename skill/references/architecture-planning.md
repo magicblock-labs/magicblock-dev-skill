@@ -58,7 +58,7 @@ and why nearby alternatives were rejected.
 | Temporary delegated signing authority | Session keys | Define scope, expiry, revocation, and the onchain authorization check |
 | Low-latency external market data | Pricing Oracle | Read feeds on the ER only (base copies are stale); verify feed account and owner, publish-time freshness, the feed-list exponent, user limits, and runtime co-location |
 | Verifiable randomness | VRF | Model request, callback, oracle dependency, and callback failure |
-| Repeated scheduled execution | Cranks | Model interval, iteration limits, cancellation, failure, and commit cost |
+| Repeated scheduled execution | Hydra cranks | Model slot interval, sponsor rent funding, `require_hydra_crank` verification, iteration limits, cancellation, failure, and commit cost |
 | Base-layer effect tied to an ER commit | Magic Actions | Define the post-commit instruction, committor retry behavior, observation, and reconciliation |
 | More than 10 commits per delegation | Delegated payer + fee-vault path (without it, commit 11 hard-fails until re-delegation, and each re-delegation pays a new deposit; see [fees-and-commit-economics.md](fees-and-commit-economics.md#measured-deposits-and-refunds)) | Model cleanup charges, live debits of `1_000_000` per account from commit 26, payer funding, and top-ups |
 
@@ -175,11 +175,11 @@ assumptions the lower layer cannot exercise.
 
 | Environment | Use for | Do not assume it proves |
 | --- | --- | --- |
-| Program unit tests or MagicSVM | Deterministic instruction, account, and clock tests; with MagicSVM `0.3.0`, the ER lifecycle too (delegate, commit, undelegate, intent bundles, post-delegation and post-commit actions, Ephemeral Accounts, eATA, permission-gated reads, validator `1.1.1` cranks, VRF callbacks) | Router placement, live validators, Hydra cranks, the real VRF oracle, fees/commit limits, TEE attestation, the TEE's default token-account privacy, or deployed service integration |
+| Program unit tests or MagicSVM | Deterministic instruction, account, and clock tests; with MagicSVM `0.3.1`, the ER lifecycle too (delegate, commit, undelegate, intent bundles, post-delegation and post-commit actions, Ephemeral Accounts, eATA, permission-gated reads, VRF callbacks, and Hydra cranks via loaded `hydra_ephemeral.so` + manual `Trigger`) | Router placement, live validators, live cranker delivery, the real VRF oracle, fees/commit limits, TEE attestation, the TEE's default token-account privacy, or deployed service integration |
 | `mb-stack` | Local base validator + ER + query-filtering integration | Program build/deploy, router, VRF oracle, or every hosted-service behavior |
 | Devnet | Router discovery, live delegation propagation, hosted oracles/services, and end-to-end settlement | Mainnet load, production funding, or operational guarantees |
 
-Verify current package versions and commands before recommending an environment. MagicSVM `0.3.0`
+Verify current package versions and commands before recommending an environment. MagicSVM `0.3.1`
 can replace a live ER for fast ER-lifecycle, crank, and VRF-callback tests (see
 [local-development.md](local-development.md#magicsvm)); keep a live ER or Devnet gate for routing, the
 real VRF oracle and cranker services, fees, and cross-layer timing. Check that the installed
