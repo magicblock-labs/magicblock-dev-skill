@@ -12,7 +12,7 @@ callbacks, cranks, Magic Actions, or hosted payment services.
 | Base initialization and ordinary SPL behavior | Local Solana validator |
 | Delegation, ER writes, commit, undelegate, Ephemeral Accounts | MagicSVM first; local MagicBlock stack or Devnet for live propagation |
 | Router discovery and live multi-endpoint propagation | Devnet |
-| Crank execution, VRF callback, Magic Action delivery | MagicSVM `0.3.0` for program logic (validator `1.1.1` `ScheduleTask` cranks, VRF callbacks, post-commit actions); Devnet for live service delivery |
+| Crank execution, VRF callback, Magic Action delivery | MagicSVM `0.3.1` for program logic (VRF callbacks, post-commit actions; for Hydra cranks load `hydra_ephemeral.so` and send `Trigger` + scheduled ix); `mb-stack --cranker` (2.0) or Devnet for live cranker delivery |
 | PER confidentiality/authorization boundary | TEE-backed PER environment |
 | Hosted Private Payments API behavior | The actual API environment or its repository's supported local service setup |
 
@@ -57,7 +57,7 @@ Limitations:
 
 ## MagicSVM
 
-`magicsvm` (`@magicblock-labs/magicsvm` on npm, `magicsvm` crate; `0.3.0` verified 2026-11-18) runs a
+`magicsvm` (`@magicblock-labs/magicsvm` on npm, `magicsvm` crate; `0.3.1` in `magicblock-engine-examples`) runs a
 base ledger and an ephemeral ledger in one process: no validators, no network, and tests that finish in
 milliseconds. It executes the real Delegation Program and Magic program paths for delegate,
 `ScheduleCommit`, `ScheduleCommitAndUndelegate`, `ScheduleCommitFinalize`, `ScheduleBaseIntent`, and
@@ -75,10 +75,11 @@ Since `0.3.0` it also runs:
   through the program's callback with the VRF identity as account 0. Fulfillments run in
   `warp_to_slot`; `set_vrf_randomness` pins the value. It doesn't model VRF proofs, queue contents, or
   the oracle being paid.
-- **Cranks.** The Magic program accepts `ScheduleTask` and `CancelTask` with validator `1.1.1`
-  validation, and `warp_to_slot` runs due tasks on their millisecond deadlines (50 ms slots) through
-  the `Crank111…` executor with the crank signer PDA, using the validator's retry backoff. This is the
-  live `1.1.1` model, not Hydra or validator 2.0.
+- **Cranks.** MagicSVM's built-in crank runner models only the deprecated validator `1.1.1`
+  `ScheduleTask` / `CancelTask` path (`Crank111…`), not Hydra. To test Hydra cranks in MagicSVM,
+  load the Hydra ephemeral program binary (`fixtures/hydra_ephemeral.so`) with `add_program_from_file`
+  and have the test act as the cranker by sending `[Trigger, scheduled_ix]`, as in
+  `magicblock-engine-examples/crank-counter/anchor/tests-magicsvm-rs`.
 
 `warp_to_slot` returns the results of the VRF fulfillments and crank runs it executed, in order. Base
 transactions pay normal fees; ER transactions are fee-free.
@@ -94,7 +95,7 @@ or cross-layer propagation works.
 
 ### Writing a MagicSVM test
 
-The Rust API (`cargo add --dev magicsvm@0.3.0`), in the order a test uses it:
+The Rust API (`cargo add --dev magicsvm@0.3.1`), in the order a test uses it:
 
 ```rust
 use magicsvm::{MagicSVM, TransactionTarget};

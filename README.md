@@ -163,8 +163,8 @@ options. With both installed, agents use `solana-dev` for base-layer work and th
 - Delegating/undelegating Solana accounts
 - Post-delegation actions executed on the ER, including encrypted private inputs
 - High-performance, low-latency transaction flows
-- Crank scheduling (recurring automated transactions), including Hydra cranks and the validator 2.0
-  scheduler changes
+- Hydra crank scheduling (recurring automated transactions) with `require_hydra_crank` caller
+  verification in SDK `0.18.1+` (legacy Magic Program cranks deprecated)
 - VRF (Verifiable Random Function) for provable randomness, with scoped callback identities
 - Magic Actions — base-layer instructions chained to an ER commit
 - Topping up delegated accounts with lamports via `lamportsDelegatedTransferIx`
@@ -199,7 +199,7 @@ Add delegation hooks to my player account
 Attach an encrypted post-delegation action to my private ER account
 Debug why my delegated account gets InvalidWritableAccount
 Change my roll_dice function to use VRF
-Set up a crank that updates game state every 100ms
+Set up a Hydra crank that updates game state every 10 slots
 Add a Magic Action that updates my onchain leaderboard after every commit
 Top up my delegated fee payer with lamports
 Deposit SPL tokens into the ER, transfer them, and withdraw back to base layer
