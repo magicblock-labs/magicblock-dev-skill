@@ -32,9 +32,13 @@ ephemeral-rollups-sdk = { version = "0.18.1", features = ["anchor", "vrf"] }
 Use the scoped API below: `ephemeral_rollups_sdk::vrf`,
 `create_request_randomness_ix_const`, `#[vrf]`, and `#[vrf_callback]`.
 
-Do not use SDK `0.20.0` (crates.io latest, the validator 2.0 line) for VRF: `#[vrf]` does not compile
-there (`error[E0433]: cannot find slot_hashes in sysvar`, because its required anchor-lang 1.2.2 pulls
-solana-program 4.0). An unpinned `cargo add ephemeral-rollups-sdk` installs 0.20.0.
+Do not use SDK `0.20.0` for VRF: `#[vrf]` does not compile there (`error[E0433]: cannot find
+slot_hashes in sysvar`, because its required anchor-lang 1.2.2 pulls solana-program 4.0). `0.20.1`
+(crates.io latest, 2026-12-08) fixes `#[vrf]` compilation with Anchor 1.x and reduces
+`#[vrf_callback]` compute usage, and `0.18.2` derives the VRF callback identity at compile time
+([v0.20.1](https://github.com/magicblock-labs/ephemeral-rollups-sdk/releases/tag/v0.20.1),
+[v0.18.2](https://github.com/magicblock-labs/ephemeral-rollups-sdk/releases/tag/v0.18.2)). If you
+use the 0.20 line, pin at least `0.20.1`.
 
 **The request function names swapped in SDK 0.17.0.** In 0.16.x, `create_request_randomness_ix` was
 the deprecated *legacy global-identity* request and `create_request_scoped_randomness_ix` was the

@@ -61,8 +61,8 @@ first at undelegation. For short seeds without actions the deposit is about 2.8M
 nothing is refunded once a session has committed twice; longer seeds or actions raise the deposit
 and can leave a refund. With a delegated
 payer and validator-scoped `magic_fee_vault`, commit 26 onward debits `1_000_000` lamports per
-committed account on the live validators (`8886db2`; the `v1.1.1` tag charged `100_000`). The live
-validators refuse to commit an account larger than 10,240 bytes, so do not delegate accounts you will
+committed account (measured on the former live 1.x head `8886db2` and set in the validator 2.0
+source; the `v1.1.1` tag charged `100_000`). The validators refuse to commit an account larger than 10,240 bytes, so do not delegate accounts you will
 need to commit above that size. Read
 [fees-and-commit-economics.md](references/fees-and-commit-economics.md) first for fee, refund,
 sponsorship, cost-estimation, or fee-payer funding questions.
@@ -119,7 +119,7 @@ Use Anchor with `ephemeral-rollups-sdk`; native and Pinocchio are also supported
   SDK 0.17+ re-exports VRF behind that feature, so new Anchor code does not need a direct
   `ephemeral-vrf-sdk` dependency. In 0.17, `create_request_randomness_ix` is the scoped request
   (0.16 called it `create_request_scoped_randomness_ix`); 0.18 deprecates it in favour of
-  `create_request_randomness_ix_const`. On 0.20.0, `#[vrf]` does not compile. See
+  `create_request_randomness_ix_const`. On 0.20.0, `#[vrf]` does not compile; 0.20.1 fixes it. See
   [vrf.md](references/vrf.md).
 
 **Non-Anchor programs:** use the
@@ -131,27 +131,28 @@ Versions in this skill are known-good snapshots or compatibility markers. Before
 inspect the target repository's manifests, toolchain files, lockfiles, and relevant upstream sources.
 See [resources.md](references/resources.md) for the dated snapshot and source links.
 
-**Validators (checked 2026-11-24).** Validator 2.0 is released: `v2.0.4` is the GitHub Latest
-release and npm `latest` is `2.0.3`. The devnet regional ERs run it: devnet-us, devnet-eu, and
-devnet-as report `core 2.0.4` (commit `c168204`, the `v2.0.4` tag). devnet-tee and every mainnet ER
-(as, as-tyo, eu, sa, us, mainnet-tee) report `magicblock-core 1.1.1` but run V1 branch head
-`8886db2`, not the `v1.1.1` tag. `8886db2` differs from the tag in the fee-vault commit fee and in
-the no-vault limit on `commit_finalize`; see
-[fees-and-commit-economics.md](references/fees-and-commit-economics.md). SDK `0.18.1` deprecates
-legacy Magic Program cranks (`ScheduleTask` / `crank_signer_pda`) in favor of Hydra cranks with
-`require_hydra_crank`, and validator 2.0 changes the commit receipt log
+**Validators (checked 2026-12-14).** Every public ER now runs validator 2.x: devnet-us, devnet-eu,
+devnet-as, devnet-tee, and the mainnet ERs (as, as-tyo, eu, sa, us, mainnet-tee) report
+`core 2.1.2` (commit `a568b50`, the `v2.1.2` tag). `v2.1.2` is the GitHub Latest release and npm
+`@magicblock-labs/ephemeral-validator` `latest` is `2.1.2`. No public ER runs 1.x any more, so the
+1.x commit receipt log and the `8886db2` fee/limit differences only matter for a local 1.x
+validator; see [fees-and-commit-economics.md](references/fees-and-commit-economics.md). SDK `0.18.1`
+deprecates legacy Magic Program cranks (`ScheduleTask` / `crank_signer_pda`) in favor of Hydra
+cranks with `require_hydra_crank`, and validator 2.0 changes the commit receipt log
 ([cranks.md](references/cranks.md), [delegation.md](references/delegation.md)). This skill's 2.0
-behavior was verified on `v2.0.0`
-(`9456c18`); v2.0.1 through v2.0.4 change no scheduling, intent, or fee code. Check `getVersion` on
-the target ER before relying on either behavior: 2.0 reports `core`, 1.x reports `magicblock-core`.
+behavior was verified on `v2.0.0` (`9456c18`). The v2.0.7–v2.1.2 releases change settlement retry,
+undelegation, `getTransaction` encoding, and shutdown behavior, and v2.0.7 lists a breaking change;
+read their release notes before relying on exact fee or limit numbers. Check `getVersion` on the
+target ER: 2.x reports `core`, 1.x reports `magicblock-core`.
 
 **SDK lines.** `0.18.x` of `ephemeral-rollups-sdk` (Rust) and `@magicblock-labs/ephemeral-rollups-sdk`
-(npm dist-tag `legacy`) supports validator 1.x and 2.0. Pin it for mainnet and the TEE ERs, for an
-app that uses both 1.x and 2.0 ERs, or to keep older Anchor dependencies. `0.20.x` (npm `latest`) is
-the 2.0 line (anchor-lang ≥ 1.2.2, no `anchor-compat`, kit `^8`); use it for new integrations that
-only target 2.0 ERs, which today means the devnet regional ERs. Its
-Rust `#[vrf]` fails to compile (`E0433` `slot_hashes`), and its TS `GetCommitmentSignature` throws on
-v1 logs. 0.17.x's `GetCommitmentSignature` throws on v2 logs. `cargo add` without a version and npm
+(npm dist-tag `legacy`, now `0.18.2`) supports validator 1.x and 2.x. Keep it for an existing 0.18
+integration, a local 1.x validator, or older Anchor dependencies (`anchor-compat`). `0.20.x`
+(crates.io and npm `latest`, now `0.20.1`) is the 2.x line (anchor-lang ≥ 1.2.2, no
+`anchor-compat`, kit `^8`). Since every public ER runs 2.x, 0.20.x now works against all of them.
+`0.20.1` fixes `#[vrf]` compilation with Anchor 1.x (0.20.0 failed with `E0433` `slot_hashes`) and
+the Rust `crank` feature build. Its TS `GetCommitmentSignature` still throws on 1.x logs, and
+0.17.x's throws on 2.x logs, which now means every public ER. `cargo add` without a version and npm
 `@latest` resolve to 0.20. See [resources.md](references/resources.md#sdk-lines).
 
 ### Connections
@@ -237,7 +238,8 @@ For `InvalidWritableAccount`, missing private balances, validator mismatch, or
 - "Commit tracking stopped working": if `GetCommitmentSignature` throws
   `ScheduledCommitSent signature not found` on a 2.0 ER or
   `Settlement outbox address not found in scheduling logs` on a 1.x ER, the TS SDK line does not
-  match the ER's validator version (0.18.x reads 1.x and 2.0, 0.20.x only 2.0, 0.17.x only 1.x).
+  match the ER's validator version (0.18.x reads 1.x and 2.x, 0.20.x only 2.x, 0.17.x only 1.x).
+  Every public ER runs 2.x since the 2.1.2 rollout (checked 2026-12-14), so 0.17.x fails on all of them.
   Its other errors, such as multiple intents in one transaction, need a different fix.
 - See [debugging.md](references/debugging.md) for the full runbook.
 

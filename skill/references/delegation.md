@@ -5,8 +5,9 @@
 ### Dependencies
 
 SDK version example, verified 2026-12-02 against crates.io `0.18.1`, the line that supports
-validator 1.x and 2.0. crates.io latest `0.20.0` is the 2.0-only line, so `cargo add` without a
-version is wrong for mainnet and the TEE ERs, which run 1.x; see [resources.md](resources.md#sdk-lines). Before changing a
+validator 1.x and 2.x. crates.io latest is `0.20.1` (checked 2026-12-14), the 2.x-only line, which
+`cargo add` without a version installs. Every public ER now runs 2.x, so 0.20.1 also works there;
+it drops `anchor-compat` and needs anchor-lang ≥ 1.2.2. See [resources.md](resources.md#sdk-lines). Before changing a
 real project, inspect its existing manifests; keep the project's versions unless the task explicitly
 requests an upgrade.
 
@@ -528,8 +529,9 @@ commit-time errors.
   transition is not observed
 - Use `GetCommitmentSignature` to extract the base signature from ER logs, then
   confirm that returned signature separately on the base connection. Use the TS
-  SDK `0.18.x` helper: it reads both the 1.x log and the 2.0 outbox; 0.17.x
-  throws on 2.0 (the devnet regional ERs) and 0.20.x throws on 1.x (devnet-tee and mainnet). Base-layer settlement
+  SDK `0.18.x` or `0.20.x` helper: 0.18.x reads both the 1.x log and the 2.x outbox, 0.20.x reads
+  only the 2.x outbox, and 0.17.x throws on 2.x. Every public ER runs 2.x (`core 2.1.2`, checked
+  2026-12-14), so only a local 1.x validator still emits the 1.x log. Base-layer settlement
   transactions are already v1 transactions on devnet and mainnet (checked 2026-11-13), so fetch
   them with `maxSupportedTransactionVersion: 1`; a request with `0` fails with "Transaction version
   (1) is not supported". `@solana/web3.js` 1.98.4's `VersionedMessage.deserialize` rejects v1
@@ -537,10 +539,10 @@ commit-time errors.
   prefer a raw JSON-RPC call or confirming the signature status
 - For PER: delegate only the data PDA, then manage its `EphemeralPermission` on the ER
 
-> **Validator 2.0 (released; devnet-us, devnet-eu, and devnet-as run `2.0.4` on 2026-11-24).** The scheduling transaction
+> **Validator 2.x (every public ER, devnet and mainnet, runs `2.1.2` on 2026-12-14).** The scheduling transaction
 > logs `Outbox for scheduled intent: <address>` instead of
 > `ScheduledCommitSent signature: <sig>`. Find completion with `getSignaturesForAddress(outbox)`
-> then `getTransaction`; SDK `0.18.x` `GetCommitmentSignature` does this. Committed accounts must
+> then `getTransaction`; SDK `0.18.x` and `0.20.x` `GetCommitmentSignature` do this. Committed accounts must
 > also be writable, including when committing from inside another program (otherwise
 > `ReadonlyDataModified`), and commit IDs are reserved at scheduling time, so the commit limit and
 > fee threshold count queued commits. Check `getVersion` before relying on either behaviour: 2.0

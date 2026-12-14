@@ -105,24 +105,30 @@ Active examples still pin Rust SDK `0.16.2`:
 
 These are working-example snapshots, not one mutually compatible version recommendation. Because
 the examples are on Rust `0.16.2`, they use 0.16 API names (for example
-`create_request_scoped_randomness_ix`); the snippets in this skill use the 0.17+ names. Rust and
-TypeScript snippets in this skill pin `0.18.1`. Preserve a target repo's version line unless upgrading
+`create_request_scoped_randomness_ix`); the snippets in this skill use the 0.17+ names.
+Rust snippets in this skill pin `0.18.1` and TypeScript snippets pin `0.18.2` (npm `legacy`). Preserve a target repo's version line unless upgrading
 it explicitly.
 
 ## SDK lines
 
-Registries on **2026-12-02**: crates.io and npm `latest` are `0.20.0` (2026-11-16), the validator
-2.0 line. `0.18.1` (2026-11-30, npm dist-tag `legacy`) supports validator 1.x and 2.0 and adds
-Hydra crank caller verification (`require_hydra_crank` / `hydra_crank_caller`, #346) while
-deprecating legacy Magic Program cranks. `cargo add` without a version and npm `@latest` therefore
-install the 2.0 line. On 2026-11-24 the devnet regional ERs (devnet-us, devnet-eu, devnet-as) ran
-2.0, while devnet-tee and every mainnet ER ran 1.x.
+Registries on **2026-12-14**: crates.io (`ephemeral-rollups-sdk`, `ephemeral-rollups-pinocchio`,
+`ephemeral-vrf-sdk`) and npm `latest` (`@magicblock-labs/ephemeral-rollups-sdk` and `-kit`) are
+`0.20.1` (2026-12-08), the validator 2.x line. npm dist-tag `legacy` is `0.18.2` (2026-12-08).
+`0.18.1` (2026-11-30) added Hydra crank caller verification (`require_hydra_crank` /
+`hydra_crank_caller`, #346) while deprecating legacy Magic Program cranks; `0.18.2` derives the VRF
+callback identity at compile time (#357). `0.20.1` verifies Hydra crank callers through the
+instructions sysvar, fixes the Rust `crank` feature build, and fixes `#[vrf]` compilation with
+Anchor 1.x. `cargo add` without a version and npm `@latest` therefore install the 2.x line. On
+2026-12-14 every public ER (devnet and mainnet, including both TEE ERs) reported `core 2.1.2`, so no
+public ER runs 1.x. Release notes:
+[v0.20.1](https://github.com/magicblock-labs/ephemeral-rollups-sdk/releases/tag/v0.20.1),
+[v0.18.2](https://github.com/magicblock-labs/ephemeral-rollups-sdk/releases/tag/v0.18.2).
 
 | Line | Validators | Notes |
 |---|---|---|
-| `0.17.x` | 1.x | `GetCommitmentSignature` throws on 2.0 (devnet regional ER) logs |
-| `0.18.x` | 1.x and 2.0 | Pin for mainnet, the TEE ERs, or an app that uses both validator lines (`0.18.1` is current). Works with Anchor 1.0.2; keeps `anchor-compat`. Deprecates `create_request_randomness_ix` in favour of `_const`. Ships #307 (receipt permission pair on queued transfers) and #346 (`require_hydra_crank`, deprecating legacy Magic Program cranks) |
-| `0.20.x` | 2.0 only | For new integrations on 2.0 ERs only. anchor-lang ≥ 1.2.2, `magicblock-magic-program-api` `2.0.0`, no `anchor-compat` / `backward-compat` (#317), kit `@solana/kit ^8`. Rust `#[vrf]` fails to compile (`E0433 cannot find slot_hashes in sysvar`). TS `GetCommitmentSignature` throws on 1.x logs. Ships #313 (Magic Accounts names) |
+| `0.17.x` | 1.x | `GetCommitmentSignature` throws on 2.x logs, which is every public ER since the 2.1.2 rollout |
+| `0.18.x` | 1.x and 2.x | Keep for an existing 0.18 integration, a local 1.x validator, or `anchor-compat` (`0.18.2` is current). Works with Anchor 1.0.2. Deprecates `create_request_randomness_ix` in favour of `_const`. Ships #307 (receipt permission pair on queued transfers) and #346 (`require_hydra_crank`, deprecating legacy Magic Program cranks) |
+| `0.20.x` | 2.x only | Works against every public ER now that all run 2.x (`0.20.1` is current). anchor-lang ≥ 1.2.2, `magicblock-magic-program-api` `2.0.0`, no `anchor-compat` / `backward-compat` (#317), kit `@solana/kit ^8`. Rust `#[vrf]` fails to compile on `0.20.0` (`E0433 cannot find slot_hashes in sysvar`); fixed in `0.20.1`. TS `GetCommitmentSignature` throws on 1.x logs. Ships #313 (Magic Accounts names) |
 
 With SDK 0.20, an exact `anchor-lang = "=1.0.2"` fails to resolve, and a caret `"1.0.2"` silently
 resolves anchor-lang 1.2.2. Whether 0.20's Rust CPIs work against a 1.x ER is untested. SDK #307,
@@ -172,8 +178,9 @@ from Devnet.
 
 ## Rust Dependencies Snapshot
 
-Rust and TypeScript snapshots verified **2026-12-02** against crates.io and npm (`0.18.1`, the 1.x +
-2.0 line; see [SDK lines](#sdk-lines)). Re-check before pinning:
+Rust snapshot verified **2026-12-02** against crates.io (`0.18.1`, the 1.x + 2.x line); TypeScript
+snapshot verified **2026-12-14** against npm (`0.18.2`, dist-tag `legacy`). See
+[SDK lines](#sdk-lines) for `0.20.1`. Re-check before pinning:
 
 ```bash
 cargo info ephemeral-rollups-sdk@0.18.1
@@ -217,7 +224,7 @@ explicit migration.
 {
   "dependencies": {
     "@coral-xyz/anchor": "0.32.1",
-    "@magicblock-labs/ephemeral-rollups-sdk": "0.18.1"
+    "@magicblock-labs/ephemeral-rollups-sdk": "0.18.2"
   }
 }
 ```
@@ -230,9 +237,9 @@ Additional product/tool snapshots; re-check before installation:
 
 | Package | Snapshot | Context |
 |---|---:|---|
-| `@magicblock-labs/ephemeral-validator` | `1.1.1` | Local validator/stack binaries for the 1.x line that devnet-tee and every mainnet ER run. npm `latest` is `2.0.3` (checked 2026-11-24) |
+| `@magicblock-labs/ephemeral-validator` | `2.1.2` (2026-12-11) | Local validator/stack binaries; npm `latest`, the same version every public ER runs (checked 2026-12-14). `1.1.1` is the 1.x snapshot, which no public ER runs any more |
 | `@magicblock-labs/magicsvm` (npm), `magicsvm` (crate) | `0.3.1` (2026-11-26) | Fast in-process ER lifecycle, Hydra-fixture crank, and VRF-callback tests; see [local-development.md](local-development.md#magicsvm) |
-| `hydra-api` (crate) | `0.2.3` (2026-11-19) | Hydra crank API (`ScheduledIx`, `SchedMeta`, sizing), paired with the SDK `crank` feature |
+| `hydra-api` (crate) | `0.2.2` (2026-11-19; crates.io max, checked 2026-12-14) | Hydra crank API (`ScheduledIx`, `SchedMeta`, sizing), paired with the SDK `crank` feature |
 | `@magicblock-labs/gum-sdk` | `^3.0.10` | Session Keys client in the current binary-prediction example |
 | Rust `session-keys` | `=3.1.1` | Session token validation in the current binary-prediction example |
 

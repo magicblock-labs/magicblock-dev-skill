@@ -2,16 +2,18 @@
 
 ## Dependencies
 
-SDK version example, verified 2026-12-02 against npm `0.18.1` (dist-tag `legacy`). npm `latest` is
-`0.20.0`, the validator 2.0 line, whose `GetCommitmentSignature` throws on the logs of every 1.x ER;
-do not install `@latest` for mainnet or the TEE ERs, which run 1.x. Keep the target repo's existing compatible package line
-unless the task is an explicit migration; see [resources.md](resources.md#sdk-lines).
+SDK version example, verified 2026-12-14 against npm `0.18.2` (dist-tag `legacy`), the line that
+reads both validator log formats. npm `latest` is `0.20.1`, the validator 2.x line, whose
+`GetCommitmentSignature` throws on 1.x logs. Every public ER, devnet and mainnet, now runs 2.x
+(`core 2.1.2`, checked 2026-12-14), so `@latest` also works against them; only a local 1.x
+validator still needs 0.18.x. Keep the target repo's existing compatible package line unless the
+task is an explicit migration; see [resources.md](resources.md#sdk-lines).
 
 ```json
 {
   "dependencies": {
     "@coral-xyz/anchor": "0.32.1",
-    "@magicblock-labs/ephemeral-rollups-sdk": "0.18.1"
+    "@magicblock-labs/ephemeral-rollups-sdk": "0.18.2"
   }
 }
 ```

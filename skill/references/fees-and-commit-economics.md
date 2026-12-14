@@ -10,14 +10,15 @@ fee-vault fee, and deposit/refund amounts were measured on 2026-11-19 by running
 
 - Delegation Program `main` at `0c551fa64cd13d6dabc51dbf6d1575bde2d38067`, the build deployed on
   devnet and mainnet since 2026-11-03 (the deployed binaries, run in program-test)
-- MagicBlock validator `8886db2`, the V1 branch head that devnet-tee and every mainnet ER run
-  (checked 2026-11-24). These ERs report `magicblock-core 1.1.1` through `getVersion`, but `8886db2` is not the
-  `v1.1.1` tag: it charges `1_000_000` instead of `100_000` per account from commit 26 on the
-  fee-vault path, and its no-vault limit also covers `commit_finalize` intents
+- MagicBlock validator `8886db2`, the V1 branch head that devnet-tee and every mainnet ER ran
+  until the 2.x rollout. Those ERs reported `magicblock-core 1.1.1` through `getVersion`, but
+  `8886db2` is not the `v1.1.1` tag: it charges `1_000_000` instead of `100_000` per account from
+  commit 26 on the fee-vault path, and its no-vault limit also covers `commit_finalize` intents
 
-The devnet regional ERs (devnet-us, devnet-eu, devnet-as) run validator 2.0 (`core 2.0.4`,
-`c168204`). See
-[Validator 2.0 changes](#validator-20-changes) before applying these numbers to a 2.0 node.
+**Every public ER now runs validator 2.x** (checked 2026-12-14): devnet-us, devnet-eu, devnet-as,
+devnet-tee, and the mainnet ERs report `core 2.1.2` (`a568b50`). Read
+[Validator 2.0 changes](#validator-20-changes) before applying the `8886db2` numbers below; they
+still describe a local 1.x validator.
 
 Do not call commits "free" merely because no lamports move during the scheduling instruction. A
 commit can consume the fee budget held in delegation PDAs and be charged later at undelegation.
@@ -457,10 +458,12 @@ which still has the `100_000` fee.
 
 ## Validator 2.0 changes
 
-Validator 2.0 is released (`v2.0.4` is GitHub Latest and npm `latest` is `2.0.3` on 2026-11-24).
-The devnet regional ERs run `2.0.4` (`c168204`); devnet-tee and the mainnet ERs run `8886db2`. Its
-source changes these economics relative to the `v1.1.1` tag (v2.0.1 through v2.0.4 change no fee
-code):
+On 2026-12-14 every public ER, devnet and mainnet, runs `2.1.2` (`a568b50`; GitHub Latest
+release and npm `latest`). Validator 2.0 source changes these economics relative to the `v1.1.1`
+tag (verified through `v2.0.4`; the v2.0.7–v2.1.2 release notes describe settlement-retry,
+undelegation, and shutdown fixes, so re-check the fee code at
+[`v2.1.2`](https://github.com/magicblock-labs/magicblock-validator/releases/tag/v2.1.2) before
+quoting exact amounts):
 
 - The per-account live commit fee after the threshold is `1_000_000` lamports, the value `8886db2`
   already charges.
@@ -470,5 +473,5 @@ code):
 - The automatic fee-claim task is removed. Operators run `magicblock claim-fees` on their own
   schedule.
 
-Check `getVersion` on the target ER before using either set of numbers: 2.0 reports `core`, 1.x
+Check `getVersion` on the target ER before using either set of numbers: 2.x reports `core`, 1.x
 reports `magicblock-core`.

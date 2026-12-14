@@ -272,12 +272,16 @@ entire Magic Program crank flow is deprecated in favor of Hydra:
 
 **Maintenance notes for untouched legacy deployments only:**
 
-- On validator `2.0` ERs (devnet-us, devnet-eu, devnet-as; `getVersion` reports `core 2.0.x`),
+- The MagicBlock docs changelog sets **30 May 2027** as the end of support for Magic Program cranks
+  ([docs commit `48800a5`](https://github.com/magicblock-labs/docs/commit/48800a5a94)). Migrate
+  before then.
+- Every public ER now runs validator 2.x (`getVersion` reports `core 2.1.2` on devnet and mainnet,
+  including both TEE ERs, checked 2026-12-14). On validator 2.0 (verified on `v2.0.0`),
   `ExecuteCrank` and `crank_signer_pda` are removed. Legacy `ScheduleTask` is forwarded to an
   unscoped Hydra crank (`[b"crank", sha256(task_authority ‖ task_id.to_le_bytes())]`) with the ER
   validator as header authority, and any signer meta in the scheduled instruction fails with
   `MissingRequiredSignature`.
-- On validator `1.1.1` ERs (devnet-tee and mainnet ERs; `getVersion` reports `magicblock-core 1.1.1`),
-  existing `ScheduleTask` tasks still run under the built-in scheduler where `task_id` is
-  validator-global across programs and apply/cancel happen asynchronously. MagicSVM `0.3.x` models
-  this legacy `1.1.1` `ScheduleTask` behavior natively.
+- Only a local validator `1.1.1` (`getVersion` reports `magicblock-core 1.1.1`) still runs existing
+  `ScheduleTask` tasks under the built-in scheduler, where `task_id` is validator-global across
+  programs and apply/cancel happen asynchronously. No public ER runs 1.x any more. MagicSVM `0.3.x`
+  models this legacy `1.1.1` `ScheduleTask` behavior natively.
