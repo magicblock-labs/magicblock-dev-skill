@@ -191,7 +191,8 @@ if current_nonce >= 25:
     live_commit_fee += 1_000_000 lamports   # 8886db2 (former 1.x head) and 2.0; 100_000 on v1.1.1 tag
 ```
 
-The nonce is the number of commits already finalized. This means:
+On 1.x the nonce is the number of commits already finalized; on 2.x commit IDs are reserved at
+scheduling so queued commits count too (see [Validator 2.0 changes](#validator-20-changes)). This means:
 
 - commits 1 through 25 have no additional validator-side commit debit;
 - commit 26 is the first one debited `1_000_000` lamports (measured on `8886db2`, through both the
@@ -453,7 +454,7 @@ builds from `main`.
 - `magicblock-validator-admin/src/claim_fees.rs`: automatic claim threshold and cadence
 
 Pinned source: [validator commit and action fee calculation at `8886db2`](https://github.com/magicblock-labs/magicblock-validator/blob/8886db2/magicblock-core/src/intent/mod.rs)
-(the live V1 head) and [the same file at `v1.1.1`](https://github.com/magicblock-labs/magicblock-validator/blob/v1.1.1/magicblock-core/src/intent/mod.rs),
+(the former live V1 head) and [the same file at `v1.1.1`](https://github.com/magicblock-labs/magicblock-validator/blob/v1.1.1/magicblock-core/src/intent/mod.rs),
 which still has the `100_000` fee.
 
 ## Validator 2.0 changes
