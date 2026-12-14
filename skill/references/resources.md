@@ -128,7 +128,7 @@ public ER runs 1.x. Release notes:
 | Line | Validators | Notes |
 |---|---|---|
 | `0.17.x` | 1.x | `GetCommitmentSignature` throws on 2.x logs, which is every public ER since the 2.1.2 rollout |
-| `0.18.x` | 1.x and 2.x | Keep for an existing 0.18 integration, a local 1.x validator, or `anchor-compat` (`0.18.2` is current). Works with Anchor 1.0.2. Deprecates `create_request_randomness_ix` in favour of `_const`. Ships #307 (receipt permission pair on queued transfers) and #346 (`require_hydra_crank`, deprecating legacy Magic Program cranks) |
+| `0.18.x` | 1.x and 2.x | Backwards-compatible line (`0.18.2` is current): use for older Anchor versions (`< 1.2.2`, including `>=0.28,<1.0` via `anchor-compat` and pinned `1.0.x`), an existing 0.18 integration, or a local 1.x validator. Deprecates `create_request_randomness_ix` in favour of `_const`. Ships #307 (receipt permission pair on queued transfers) and #346 (`require_hydra_crank`, deprecating legacy Magic Program cranks) |
 | `0.20.x` | 2.x only | Works against every public ER now that all run 2.x (`0.20.1` is current). anchor-lang ≥ 1.2.2, `magicblock-magic-program-api` `2.0.0`, no `anchor-compat` / `backward-compat` (#317), kit `@solana/kit ^8`. Rust `#[vrf]` fails to compile on `0.20.0` (`E0433 cannot find slot_hashes in sysvar`); fixed in `0.20.1`. TS `GetCommitmentSignature` throws on 1.x logs. Ships #313 (Magic Accounts names) |
 
 With SDK 0.20, an exact `anchor-lang = "=1.0.2"` fails to resolve, and a caret `"1.0.2"` silently

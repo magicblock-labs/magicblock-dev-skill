@@ -150,10 +150,11 @@ new self-hosted leaders must run `magicblock setup-validator` to provision the f
 `getVersion` on the target ER: 2.x reports `core`, 1.x reports `magicblock-core`.
 
 **SDK lines.** `0.18.x` of `ephemeral-rollups-sdk` (Rust) and `@magicblock-labs/ephemeral-rollups-sdk`
-(npm dist-tag `legacy`, now `0.18.2`) supports validator 1.x and 2.x. Keep it for an existing 0.18
-integration, a local 1.x validator, or older Anchor dependencies (`anchor-compat`). `0.20.x`
-(crates.io and npm `latest`, now `0.20.1`) is the 2.x line (anchor-lang ≥ 1.2.2, no
-`anchor-compat`, kit `^8`). Since every public ER runs 2.x, 0.20.x now works against all of them.
+(npm dist-tag `legacy`, now `0.18.2`) supports validator 1.x and 2.x and stays backwards compatible
+with older Anchor versions. Use `0.18.x` if the project is on Anchor `< 1.2.2` (Anchor `>=0.28,<1.0`
+via `anchor-compat` or pinned Anchor `1.0.x`), an existing 0.18 integration, or a local 1.x
+validator. `0.20.x` (crates.io and npm `latest`, now `0.20.1`) is the 2.x line (anchor-lang ≥ 1.2.2,
+no `anchor-compat`, kit `^8`). Since every public ER runs 2.x, 0.20.x now works against all of them.
 `0.20.1` fixes `#[vrf]` compilation with Anchor 1.x (0.20.0 failed with `E0433` `slot_hashes`) and
 the Rust `crank` feature build. Its TS `GetCommitmentSignature` still throws on 1.x logs, and
 0.17.x's throws on 2.x logs, which now means every public ER. `cargo add` without a version and npm
