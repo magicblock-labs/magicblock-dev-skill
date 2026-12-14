@@ -4,9 +4,10 @@
 
 ### Dependencies
 
-SDK version example, verified 2026-12-02 against crates.io `0.18.1`, the line that supports
-validator 1.x and 2.0. crates.io latest `0.20.0` is the 2.0-only line, so `cargo add` without a
-version is wrong for mainnet and the TEE ERs, which run 1.x; see [resources.md](resources.md#sdk-lines). Before changing a
+SDK version example, verified 2026-12-14 against crates.io `0.18.2`, the line that supports
+validator 1.x and 2.x. crates.io latest is `0.20.1` (checked 2026-12-14), the 2.x-only line, which
+`cargo add` without a version installs. Every public ER now runs 2.x, so 0.20.1 also works there;
+it drops `anchor-compat` and needs anchor-lang ≥ 1.2.2. See [resources.md](resources.md#sdk-lines). Before changing a
 real project, inspect its existing manifests; keep the project's versions unless the task explicitly
 requests an upgrade.
 
@@ -14,16 +15,16 @@ requests an upgrade.
 # Cargo.toml
 [dependencies]
 anchor-lang = { version = "1.0.2", features = ["init-if-needed"] }
-ephemeral-rollups-sdk = { version = "0.18.1", features = ["anchor"] }
+ephemeral-rollups-sdk = { version = "0.18.2", features = ["anchor"] }
 
 # Anchor line is selected by the SDK feature flag:
 #   "anchor"        → Anchor 1.x
 #   "anchor-compat" → Anchor >=0.28,<1.0 (0.18.x and earlier)
 # Add the access-control feature for Private Ephemeral Rollups (PER)
-# ephemeral-rollups-sdk = { version = "0.18.1", features = ["anchor", "access-control"] }
+# ephemeral-rollups-sdk = { version = "0.18.2", features = ["anchor", "access-control"] }
 ```
 
-SDK `0.18.1` feature flags (`0.17.3` has the same set without `magic-accounts`):
+SDK `0.18.2` feature flags (`0.17.3` has the same set without `magic-accounts`):
 
 | Feature | Enables |
 |---|---|
@@ -35,7 +36,7 @@ SDK `0.18.1` feature flags (`0.17.3` has the same set without `magic-accounts`):
 | `spl` | `spl` module (eSPL builders), `anchor::EsplProgram`; also enables `encryption` and `instruction` |
 | `instruction` | Re-exports `dlp_api::instruction_builder` as `ephemeral_rollups_sdk::instruction_builder` |
 | `vrf` | `vrf` module, `anchor::{vrf, vrf_callback}` |
-| `crank` | `crank::hydra` creation, cancellation, PDA helpers, and `require_hydra_crank` verification (0.18.1+); legacy Magic Program CPIs are deprecated |
+| `crank` | `crank::hydra` creation, cancellation, PDA helpers, and `require_hydra_crank` verification (`0.18.1+` on 0.18, `0.20.1+` on 0.20; `0.20.0` build broken); legacy Magic Program CPIs are deprecated |
 | `anchor-debug` | Anchor debug logging |
 | `magic-accounts` | `magic_accounts` module (0.18.0; pulls `magicblock-magic-program-api` `2.0.0`) |
 
@@ -497,8 +498,8 @@ still works but occupies the same PDA; see
 
 ### Accounts that cannot be committed
 
-The live 1.x validators (`8886db2`, same as the `v1.1.1` tag here) refuse to schedule a commit or
-commit-and-undelegate for (2.0 has the same size check):
+Validators (verified on the former live 1.x head `8886db2` / `v1.1.1` and unchanged at `v2.1.2`) refuse to schedule a commit or
+commit-and-undelegate for:
 
 - An account whose data is larger than 10,240 bytes (`MAX_PERMITTED_DATA_INCREASE`). The log reads
   `ScheduleCommit ERR: account <pubkey> is too large to be committed` and the instruction fails
@@ -528,8 +529,9 @@ commit-time errors.
   transition is not observed
 - Use `GetCommitmentSignature` to extract the base signature from ER logs, then
   confirm that returned signature separately on the base connection. Use the TS
-  SDK `0.18.x` helper: it reads both the 1.x log and the 2.0 outbox; 0.17.x
-  throws on 2.0 (the devnet regional ERs) and 0.20.x throws on 1.x (devnet-tee and mainnet). Base-layer settlement
+  SDK `0.18.x` or `0.20.x` helper: 0.18.x reads both the 1.x log and the 2.x outbox, 0.20.x reads
+  only the 2.x outbox, and 0.17.x throws on 2.x. Every public ER runs 2.x (`core 2.1.2`, checked
+  2026-12-14), so only a local 1.x validator still emits the 1.x log. Base-layer settlement
   transactions are already v1 transactions on devnet and mainnet (checked 2026-11-13), so fetch
   them with `maxSupportedTransactionVersion: 1`; a request with `0` fails with "Transaction version
   (1) is not supported". `@solana/web3.js` 1.98.4's `VersionedMessage.deserialize` rejects v1
@@ -537,10 +539,10 @@ commit-time errors.
   prefer a raw JSON-RPC call or confirming the signature status
 - For PER: delegate only the data PDA, then manage its `EphemeralPermission` on the ER
 
-> **Validator 2.0 (released; devnet-us, devnet-eu, and devnet-as run `2.0.4` on 2026-11-24).** The scheduling transaction
+> **Validator 2.x (every public ER, devnet and mainnet, runs `2.1.2` on 2026-12-14).** The scheduling transaction
 > logs `Outbox for scheduled intent: <address>` instead of
 > `ScheduledCommitSent signature: <sig>`. Find completion with `getSignaturesForAddress(outbox)`
-> then `getTransaction`; SDK `0.18.x` `GetCommitmentSignature` does this. Committed accounts must
+> then `getTransaction`; SDK `0.18.x` and `0.20.x` `GetCommitmentSignature` do this. Committed accounts must
 > also be writable, including when committing from inside another program (otherwise
 > `ReadonlyDataModified`), and commit IDs are reserved at scheduling time, so the commit limit and
 > fee threshold count queued commits. Check `getVersion` before relying on either behaviour: 2.0
@@ -569,7 +571,7 @@ Without a delegated payer, the validator rejects a plain commit with `0xA0000000
 commit nonce reaches 10, so commit 11 fails when commits land one at a time. On 1.x the check reads
 the last landed nonce, so queued commits are not counted until they land; 2.0 counts them at
 scheduling. This is a hard cap, not a soft quota. Commit-and-undelegate kinds are exempt so the
-account can exit; on the live `8886db2`, `commit_finalize` intents are capped too. You have two
+account can exit; on the former live 1.x head `8886db2` (and 2.0), `commit_finalize` intents are capped too. You have two
 options:
 
 ### Option 1: Re-delegate to reset the count
@@ -587,8 +589,8 @@ pays a new deposit. See
 For long-lived delegations or high commit frequency, attach a `magic_fee_vault` to the intent bundle
 and use a delegated fee payer, usually a PDA that signs via seeds. This selects the validator's
 fee-vault path. Commits 1 through 25 have no additional live debit; commit 26 and later debit
-`1_000_000` lamports per committed account on the live validators (`8886db2`; the `v1.1.1` tag
-charged `100_000`). Delegation cleanup fees still apply separately.
+`1_000_000` lamports per committed account (measured on the former live 1.x head `8886db2` and set
+in validator 2.0; the `v1.1.1` tag charged `100_000`). Delegation cleanup fees still apply separately.
 
 #### Deriving the fee vault PDA
 

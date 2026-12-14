@@ -2,7 +2,7 @@
 
 Cranks let an Ephemeral Rollup (ER) execute recurring instructions without an application-operated
 cron server or per-tick user signatures. On MagicBlock, use **Hydra cranks**
-(`ephemeral_rollups_sdk::crank::hydra`, SDK `0.18.1+`). Legacy Magic Program cranks
+(`ephemeral_rollups_sdk::crank::hydra`, SDK `0.18.1+` on 0.18 or `0.20.1+` on 0.20; `0.20.0` fails to build `crank`). Legacy Magic Program cranks
 (`ScheduleTask` / `CancelTask` / `crank_signer_pda`) are **deprecated**: do not use or recommend them
 for new code (see [Deprecated: Legacy Magic Program cranks](#deprecated-legacy-magic-program-cranks)).
 
@@ -43,21 +43,22 @@ advances `next_exec_slot`. The scheduled instructions execute top-level, not thr
 
 ## SDK setup and program IDs
 
-Build Hydra crank CPIs and caller verification with the SDK's `crank` feature (`0.18.1` or newer;
-the `crank` module does not exist without it) plus `hydra-api` for `ScheduledIx`, `SchedMeta`, and
+Build Hydra crank CPIs and caller verification with the SDK's `crank` feature (`0.18.1+` on the
+0.18 line or `0.20.1+` on the 0.20 line; `0.20.0`'s Rust `crank` build is broken and fixed in
+`0.20.1`; the `crank` module does not exist without the feature) plus `hydra-api` for `ScheduledIx`, `SchedMeta`, and
 rent-sizing helpers:
 
 ```toml
 # Anchor 1.x
-ephemeral-rollups-sdk = { version = "0.18.1", features = ["anchor", "crank"] }
+ephemeral-rollups-sdk = { version = "0.18.2", features = ["anchor", "crank"] }
 hydra-api = "0.2"
 # Anchor >=0.28,<1.0: use this line instead (0.18.x and earlier; 0.20 removed anchor-compat)
-# ephemeral-rollups-sdk = { version = "0.18.1", features = ["anchor-compat", "crank"] }
+# ephemeral-rollups-sdk = { version = "0.18.2", features = ["anchor-compat", "crank"] }
 ```
 
 Keep only the line that matches the program's existing Anchor version; enabling both `anchor` and
 `anchor-compat` fails to compile. Native/Pinocchio programs get the same `crank::hydra` creation,
-cancellation, PDA, and verification helpers from `ephemeral-rollups-pinocchio` (`0.18.1+`).
+cancellation, PDA, and verification helpers from `ephemeral-rollups-pinocchio` (`0.18.1+` on 0.18 or `0.20.1+` on 0.20).
 
 | Program | Address | Last deployed (verified 2026-11-13) |
 |---|---|---|
@@ -153,7 +154,7 @@ hydra_cpi::create(
 Hydra crank creation and triggering are permissionless: anyone can create a crank that calls your
 instruction. Seeing "any Hydra `Trigger`" is **not** authorization.
 
-In SDK `0.18.1+` (and `ephemeral-rollups-pinocchio` `0.18.1+`), authenticate privileged scheduled
+In SDK `0.18.1+` on 0.18 or `0.20.1+` on 0.20 (and `ephemeral-rollups-pinocchio`, excluding `0.20.0`), authenticate privileged scheduled
 handlers with `require_hydra_crank`:
 
 ```rust
@@ -260,7 +261,7 @@ entire Magic Program crank flow is deprecated in favor of Hydra:
 
 **Migration steps (from Magic Program cranks to Hydra):**
 
-1. Upgrade to `ephemeral-rollups-sdk = { version = "0.18.1", features = ["anchor", "crank"] }` (or
+1. Upgrade to `ephemeral-rollups-sdk = { version = "0.18.2", features = ["anchor", "crank"] }` (or
    `anchor-compat`) and add `hydra-api = "0.2"`.
 2. Pre-fund a delegated sponsor PDA on base for the crank's ephemeral rent and replace
    `ScheduleCrankCpi` / `CancelCrankCpi` with `crank::hydra::ephemeral::{create, cancel}` using
@@ -272,12 +273,16 @@ entire Magic Program crank flow is deprecated in favor of Hydra:
 
 **Maintenance notes for untouched legacy deployments only:**
 
-- On validator `2.0` ERs (devnet-us, devnet-eu, devnet-as; `getVersion` reports `core 2.0.x`),
+- The MagicBlock docs changelog sets **30 May 2027** as the end of support for Magic Program cranks
+  ([docs commit `48800a5`](https://github.com/magicblock-labs/docs/commit/48800a5a94)). Migrate
+  before then.
+- Every public ER now runs validator 2.x (`getVersion` reports `core 2.1.2` on devnet and mainnet,
+  including both TEE ERs, checked 2026-12-14). On validator 2.0 (verified on `v2.0.0`),
   `ExecuteCrank` and `crank_signer_pda` are removed. Legacy `ScheduleTask` is forwarded to an
   unscoped Hydra crank (`[b"crank", sha256(task_authority ‖ task_id.to_le_bytes())]`) with the ER
   validator as header authority, and any signer meta in the scheduled instruction fails with
   `MissingRequiredSignature`.
-- On validator `1.1.1` ERs (devnet-tee and mainnet ERs; `getVersion` reports `magicblock-core 1.1.1`),
-  existing `ScheduleTask` tasks still run under the built-in scheduler where `task_id` is
-  validator-global across programs and apply/cancel happen asynchronously. MagicSVM `0.3.x` models
-  this legacy `1.1.1` `ScheduleTask` behavior natively.
+- Only a local validator `1.1.1` (`getVersion` reports `magicblock-core 1.1.1`) still runs existing
+  `ScheduleTask` tasks under the built-in scheduler, where `task_id` is validator-global across
+  programs and apply/cancel happen asynchronously. No public ER runs 1.x any more. MagicSVM `0.3.x`
+  models this legacy `1.1.1` `ScheduleTask` behavior natively.

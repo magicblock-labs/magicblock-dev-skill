@@ -164,7 +164,7 @@ options. With both installed, agents use `solana-dev` for base-layer work and th
 - Post-delegation actions executed on the ER, including encrypted private inputs
 - High-performance, low-latency transaction flows
 - Hydra crank scheduling (recurring automated transactions) with `require_hydra_crank` caller
-  verification in SDK `0.18.1+` (legacy Magic Program cranks deprecated)
+  verification in SDK `0.18.1+` on 0.18 or `0.20.1+` on 0.20 (legacy Magic Program cranks deprecated)
 - VRF (Verifiable Random Function) for provable randomness, with scoped callback identities
 - Magic Actions — base-layer instructions chained to an ER commit
 - Topping up delegated accounts with lamports via `lamportsDelegatedTransferIx`

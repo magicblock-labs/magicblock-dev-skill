@@ -190,8 +190,10 @@ delegation but the selected ER endpoint lacks a delegated, mutable clone.
   succeeded. Validator 2.0 logs `Outbox for scheduled intent: <address>` where 1.x logged
   `ScheduledCommitSent signature: <sig>`, and each SDK line reads only some of these logs. Two
   messages mean the TS SDK line does not match the ER's validator version:
-  - `ScheduledCommitSent signature not found` on a 2.0 ER: SDK 0.17.x.
-  - `Settlement outbox address not found in scheduling logs` on a 1.x ER: SDK 0.20.x.
+  - `ScheduledCommitSent signature not found` on a 2.x ER: SDK 0.17.x. Every public ER, devnet and
+    mainnet, runs 2.x (`core 2.1.2`, checked 2026-12-14), so this is now the common case.
+  - `Settlement outbox address not found in scheduling logs` on a 1.x ER: SDK 0.20.x. Only a local
+    1.x validator still emits 1.x logs.
 
   On an ER whose version matches the SDK line, the same messages mean the transaction scheduled no
   commit; check that the signature is the one that scheduled it.
@@ -203,10 +205,10 @@ delegation but the selected ER endpoint lacks a delegated, mutable clone.
     --data '{"jsonrpc":"2.0","id":1,"method":"getVersion"}'
   ```
 
-  Fix for a mismatch: move to `0.18.1` (npm dist-tag `legacy`) to keep older Anchor/Solana
-  dependencies, or when any ER the app uses still runs 1.x. It reads both log formats. Move to
-  `0.20.0` (`latest`) for a new integration that only uses 2.0 ERs. 0.17.x can upgrade to 0.20.0
-  directly, with no 0.18 step. The npm packages of both lines have the same dependencies; the Rust
+  Fix for a mismatch: move to `0.18.2` (npm dist-tag `legacy`) to keep older Anchor/Solana
+  dependencies, or when the app also targets a local 1.x validator. It reads both log formats. Move
+  to `0.20.1` (`latest`) for a new integration; it works against every public ER now that all run
+  2.x. 0.17.x can upgrade to 0.20.1 directly, with no 0.18 step. The npm packages of both lines have the same dependencies; the Rust
   crate 0.20 needs anchor-lang ≥ 1.2.2 and drops `anchor-compat`. See [resources.md](resources.md#sdk-lines).
 
   Other `GetCommitmentSignature` errors are not a version mismatch, and changing the SDK line does
