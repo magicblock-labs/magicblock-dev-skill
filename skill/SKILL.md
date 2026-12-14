@@ -139,11 +139,14 @@ devnet-as, devnet-tee, and the mainnet ERs (as, as-tyo, eu, sa, us, mainnet-tee)
 validator; see [fees-and-commit-economics.md](references/fees-and-commit-economics.md). SDK `0.18.1`
 deprecates legacy Magic Program cranks (`ScheduleTask` / `crank_signer_pda`) in favor of Hydra
 cranks with `require_hydra_crank`, and validator 2.0 changes the commit receipt log
-([cranks.md](references/cranks.md), [delegation.md](references/delegation.md)). This skill's 2.0
-behavior was verified on `v2.0.0` (`9456c18`). The v2.0.7–v2.1.2 releases change settlement retry,
-undelegation, `getTransaction` encoding, and shutdown behavior, and v2.0.7 lists a breaking change;
-read their release notes before relying on exact fee or limit numbers. Check `getVersion` on the
-target ER: 2.x reports `core`, 1.x reports `magicblock-core`.
+([cranks.md](references/cranks.md), [delegation.md](references/delegation.md)). This skill's 2.0 behavior was verified on `v2.0.0` (`9456c18`). Releases through
+[v2.1.2](https://github.com/magicblock-labs/magicblock-validator/releases/tag/v2.1.2) change
+settlement retry, undelegation, shutdown order, and history RPC encoding (`getBlock` and
+`getTransaction` now honor the requested encoding and error above the base58 limit instead of
+falling back to base64, `getTransaction` omits placeholder `transactionIndex: 0`, and new
+self-hosted leaders must run `magicblock setup-validator` to provision the fee vault); read the
+release notes before relying on exact fee or limit numbers. Check `getVersion` on the target ER:
+2.x reports `core`, 1.x reports `magicblock-core`.
 
 **SDK lines.** `0.18.x` of `ephemeral-rollups-sdk` (Rust) and `@magicblock-labs/ephemeral-rollups-sdk`
 (npm dist-tag `legacy`, now `0.18.2`) supports validator 1.x and 2.x. Keep it for an existing 0.18
@@ -259,7 +262,7 @@ For unexpected RPC, routing, oracle, or transaction errors that could be service
 
 ### 6. Add appropriate features
 
-- Hydra cranks for recurring automated transactions (SDK `0.18.1+` `crank` feature with `require_hydra_crank`; do not use deprecated Magic Program cranks, see [cranks.md](references/cranks.md))
+- Hydra cranks for recurring automated transactions (SDK `0.18.1+` on 0.18 or `0.20.1+` on 0.20 `crank` feature with `require_hydra_crank`; `0.20.0`'s Rust `crank` build is broken; do not use deprecated Magic Program cranks, see [cranks.md](references/cranks.md))
 - VRF for verifiable randomness in games/lotteries
 - Private payments API for private transfers and swaps
 - Pricing Oracle for verified external market data

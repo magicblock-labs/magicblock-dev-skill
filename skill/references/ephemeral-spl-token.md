@@ -20,7 +20,7 @@ Sources of truth:
    `gasless-starter/anchor` (2026-11-11) shows gasless deposits and withdrawals through the Payments
    API (a tip jar that charges a 0.20 USDC relay fee).
 
-SDK version example: Rust `ephemeral-rollups-sdk` **0.18.1** with Anchor **1.0.2** for modern Anchor
+SDK version example: Rust `ephemeral-rollups-sdk` **0.18.2** (crates.io, verified 2026-12-14) with Anchor **1.0.2** for modern Anchor
 programs. This file's TypeScript snippets use `@magicblock-labs/ephemeral-rollups-sdk` **0.18.2**
 (npm dist-tag `legacy`, verified 2026-12-14). 0.18.x supports validator 1.x and 2.x; the registries'
 `latest` (0.20.1) is the 2.x-only line, and its `GetCommitmentSignature` fails on 1.x logs. Every
@@ -394,7 +394,7 @@ Cargo dependencies (snapshot):
 ```toml
 anchor-lang = { version = "1.0.2", features = ["init-if-needed"] }
 anchor-spl = { version = "1.0.2" }
-ephemeral-rollups-sdk = { version = "0.18.1", features = ["anchor"] }
+ephemeral-rollups-sdk = { version = "0.18.2", features = ["anchor"] }
 ```
 
 Calling it from the client — the transaction targets the **ER endpoint**, so

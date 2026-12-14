@@ -236,7 +236,7 @@ Sources: [enqueue transfer](https://github.com/magicblock-labs/ephemeral-spl-tok
 - Hydra crank creation and triggering are permissionless: seeing any preceding Hydra `Trigger` is not
   authorization. Authenticate privileged scheduled handlers with
   `ephemeral_rollups_sdk::crank::hydra::require_hydra_crank(instructions_sysvar, expected_crank, position)`
-  (SDK `0.18.1+`), using a sponsor-bound crank PDA and the handler's fixed 0-based `position`. Do not
+  (SDK `0.18.1+` on 0.18 or `0.20.1+` on 0.20), using a sponsor-bound crank PDA and the handler's fixed 0-based `position`. Do not
   scan backwards for the nearest `Trigger` (an attacker can append unbound instructions after a crank
   run), and do not use deprecated `crank_signer_pda` checks for new code.
 - Verify a scheduler's authority, retry, and cancellation behavior from the pinned implementation; do

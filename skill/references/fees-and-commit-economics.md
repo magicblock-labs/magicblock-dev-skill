@@ -175,7 +175,7 @@ accepted commits cost zero.
 Commit-and-undelegate kinds are exempt, so an account can still exit: the legacy `ScheduleCommit`
 path skips the check for commit-and-undelegate, and the intent-bundle path skips it for
 commit-and-undelegate and commit-finalize-and-undelegate. On the `v1.1.1` tag the intent-bundle path
-checks only its plain `commit` accounts. On the live `8886db2` (#1835) it also rejects
+checks only its plain `commit` accounts. On the former live 1.x head `8886db2` (#1835) it also rejects
 `commit_finalize` intents at nonce `10`. Do not use exit behavior as an unlimited-commit strategy.
 
 ### Path B: delegated payer + validator-scoped `magic_fee_vault`
@@ -188,7 +188,7 @@ For each committed account:
 
 ```text
 if current_nonce >= 25:
-    live_commit_fee += 1_000_000 lamports   # 8886db2 (live); 100_000 on the v1.1.1 tag
+    live_commit_fee += 1_000_000 lamports   # 8886db2 (former 1.x head) and 2.0; 100_000 on v1.1.1 tag
 ```
 
 The nonce is the number of commits already finalized. This means:

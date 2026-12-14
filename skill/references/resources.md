@@ -106,8 +106,9 @@ Active examples still pin Rust SDK `0.16.2`:
 These are working-example snapshots, not one mutually compatible version recommendation. Because
 the examples are on Rust `0.16.2`, they use 0.16 API names (for example
 `create_request_scoped_randomness_ix`); the snippets in this skill use the 0.17+ names.
-Rust snippets in this skill pin `0.18.1` and TypeScript snippets pin `0.18.2` (npm `legacy`). Preserve a target repo's version line unless upgrading
-it explicitly.
+Rust and TypeScript snippets in this skill target `0.18.2` (crates.io `0.18.2` and npm `legacy`;
+note that Cargo `"0.18.2"` is a caret requirement on the `0.18.x` line, so use `"=0.18.2"` for an
+exact pin). Preserve a target repo's version line unless upgrading it explicitly.
 
 ## SDK lines
 
@@ -178,12 +179,12 @@ from Devnet.
 
 ## Rust Dependencies Snapshot
 
-Rust snapshot verified **2026-12-02** against crates.io (`0.18.1`, the 1.x + 2.x line); TypeScript
-snapshot verified **2026-12-14** against npm (`0.18.2`, dist-tag `legacy`). See
-[SDK lines](#sdk-lines) for `0.20.1`. Re-check before pinning:
+Rust and TypeScript snapshots verified **2026-12-14** against crates.io (`0.18.2`, the 1.x + 2.x
+line) and npm (`0.18.2`, dist-tag `legacy`). See [SDK lines](#sdk-lines) for `0.20.1`. Cargo
+`"0.18.2"` allows newer `0.18.x` patches; use `"=0.18.2"` to pin exactly. Re-check before pinning:
 
 ```bash
-cargo info ephemeral-rollups-sdk@0.18.1
+cargo info ephemeral-rollups-sdk@0.18.2
 npm view @magicblock-labs/ephemeral-rollups-sdk dist-tags
 git ls-remote --tags \
   https://github.com/magicblock-labs/ephemeral-rollups-sdk.git \
@@ -193,7 +194,7 @@ git ls-remote --tags \
 ```toml
 [dependencies]
 anchor-lang = { version = "1.0.2", features = ["init-if-needed"] }
-ephemeral-rollups-sdk = { version = "0.18.1", features = ["anchor"] }
+ephemeral-rollups-sdk = { version = "0.18.2", features = ["anchor"] }
 
 # Feature flag picks the Anchor line:
 #   "anchor"        → Anchor 1.x
@@ -203,12 +204,12 @@ ephemeral-rollups-sdk = { version = "0.18.1", features = ["anchor"] }
 #   "spl"            → Ephemeral SPL Token builders and Magic ATA helpers
 #   "vrf"            → VRF request/callback API (ephemeral_rollups_sdk::vrf)
 #   "crank"          → Hydra crank CPIs and require_hydra_crank (ephemeral_rollups_sdk::crank::hydra)
-# ephemeral-rollups-sdk = { version = "0.18.1", features = ["anchor", "access-control"] }
-# ephemeral-rollups-sdk = { version = "0.18.1", features = ["anchor", "vrf"] }
-# ephemeral-rollups-sdk = { version = "0.18.1", features = ["anchor", "crank"] }
+# ephemeral-rollups-sdk = { version = "0.18.2", features = ["anchor", "access-control"] }
+# ephemeral-rollups-sdk = { version = "0.18.2", features = ["anchor", "vrf"] }
+# ephemeral-rollups-sdk = { version = "0.18.2", features = ["anchor", "crank"] }
 ```
 
-SDK `0.18.1` (like `0.18.0` and `0.17.3`) depends on `magicblock-magic-program-api` `0.10.1` and
+The `0.18.x` line (`0.18.2`, `0.18.1`, `0.18.0`, like `0.17.3`) depends on `magicblock-magic-program-api` `0.10.1` and
 `magicblock-delegation-program-api` `3.1.0`, even though crates.io has `2.0.0` and `4.0.1`. Do not
 add a direct `magicblock-magic-program-api` dependency for cranks; legacy Magic Program cranks are
 deprecated in favor of Hydra cranks via the SDK `crank` feature (see [cranks.md](cranks.md)). Do

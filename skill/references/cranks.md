@@ -2,7 +2,7 @@
 
 Cranks let an Ephemeral Rollup (ER) execute recurring instructions without an application-operated
 cron server or per-tick user signatures. On MagicBlock, use **Hydra cranks**
-(`ephemeral_rollups_sdk::crank::hydra`, SDK `0.18.1+`). Legacy Magic Program cranks
+(`ephemeral_rollups_sdk::crank::hydra`, SDK `0.18.1+` on 0.18 or `0.20.1+` on 0.20; `0.20.0` fails to build `crank`). Legacy Magic Program cranks
 (`ScheduleTask` / `CancelTask` / `crank_signer_pda`) are **deprecated**: do not use or recommend them
 for new code (see [Deprecated: Legacy Magic Program cranks](#deprecated-legacy-magic-program-cranks)).
 
@@ -43,21 +43,22 @@ advances `next_exec_slot`. The scheduled instructions execute top-level, not thr
 
 ## SDK setup and program IDs
 
-Build Hydra crank CPIs and caller verification with the SDK's `crank` feature (`0.18.1` or newer;
-the `crank` module does not exist without it) plus `hydra-api` for `ScheduledIx`, `SchedMeta`, and
+Build Hydra crank CPIs and caller verification with the SDK's `crank` feature (`0.18.1+` on the
+0.18 line or `0.20.1+` on the 0.20 line; `0.20.0`'s Rust `crank` build is broken and fixed in
+`0.20.1`; the `crank` module does not exist without the feature) plus `hydra-api` for `ScheduledIx`, `SchedMeta`, and
 rent-sizing helpers:
 
 ```toml
 # Anchor 1.x
-ephemeral-rollups-sdk = { version = "0.18.1", features = ["anchor", "crank"] }
+ephemeral-rollups-sdk = { version = "0.18.2", features = ["anchor", "crank"] }
 hydra-api = "0.2"
 # Anchor >=0.28,<1.0: use this line instead (0.18.x and earlier; 0.20 removed anchor-compat)
-# ephemeral-rollups-sdk = { version = "0.18.1", features = ["anchor-compat", "crank"] }
+# ephemeral-rollups-sdk = { version = "0.18.2", features = ["anchor-compat", "crank"] }
 ```
 
 Keep only the line that matches the program's existing Anchor version; enabling both `anchor` and
 `anchor-compat` fails to compile. Native/Pinocchio programs get the same `crank::hydra` creation,
-cancellation, PDA, and verification helpers from `ephemeral-rollups-pinocchio` (`0.18.1+`).
+cancellation, PDA, and verification helpers from `ephemeral-rollups-pinocchio` (`0.18.1+` on 0.18 or `0.20.1+` on 0.20).
 
 | Program | Address | Last deployed (verified 2026-11-13) |
 |---|---|---|
@@ -153,7 +154,7 @@ hydra_cpi::create(
 Hydra crank creation and triggering are permissionless: anyone can create a crank that calls your
 instruction. Seeing "any Hydra `Trigger`" is **not** authorization.
 
-In SDK `0.18.1+` (and `ephemeral-rollups-pinocchio` `0.18.1+`), authenticate privileged scheduled
+In SDK `0.18.1+` on 0.18 or `0.20.1+` on 0.20 (and `ephemeral-rollups-pinocchio`, excluding `0.20.0`), authenticate privileged scheduled
 handlers with `require_hydra_crank`:
 
 ```rust
@@ -260,7 +261,7 @@ entire Magic Program crank flow is deprecated in favor of Hydra:
 
 **Migration steps (from Magic Program cranks to Hydra):**
 
-1. Upgrade to `ephemeral-rollups-sdk = { version = "0.18.1", features = ["anchor", "crank"] }` (or
+1. Upgrade to `ephemeral-rollups-sdk = { version = "0.18.2", features = ["anchor", "crank"] }` (or
    `anchor-compat`) and add `hydra-api = "0.2"`.
 2. Pre-fund a delegated sponsor PDA on base for the crank's ephemeral rent and replace
    `ScheduleCrankCpi` / `CancelCrankCpi` with `crank::hydra::ephemeral::{create, cancel}` using
