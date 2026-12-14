@@ -61,9 +61,10 @@ first at undelegation. For short seeds without actions the deposit is about 2.8M
 nothing is refunded once a session has committed twice; longer seeds or actions raise the deposit
 and can leave a refund. With a delegated
 payer and validator-scoped `magic_fee_vault`, commit 26 onward debits `1_000_000` lamports per
-committed account (measured on the former live 1.x head `8886db2` and set in the validator 2.0
-source; the `v1.1.1` tag charged `100_000`). The validators refuse to commit an account larger than 10,240 bytes, so do not delegate accounts you will
-need to commit above that size. Read
+committed account (measured on the former live 1.x head `8886db2` and unchanged in validator
+`v2.1.2`; the `v1.1.1` tag charged `100_000`). Validators refuse to commit an account larger than
+10,240 bytes (`MAX_PERMITTED_DATA_INCREASE`, verified at `v2.1.2`), so do not delegate accounts you
+will need to commit above that size. Read
 [fees-and-commit-economics.md](references/fees-and-commit-economics.md) first for fee, refund,
 sponsorship, cost-estimation, or fee-payer funding questions.
 
@@ -139,14 +140,14 @@ devnet-as, devnet-tee, and the mainnet ERs (as, as-tyo, eu, sa, us, mainnet-tee)
 validator; see [fees-and-commit-economics.md](references/fees-and-commit-economics.md). SDK `0.18.1`
 deprecates legacy Magic Program cranks (`ScheduleTask` / `crank_signer_pda`) in favor of Hydra
 cranks with `require_hydra_crank`, and validator 2.0 changes the commit receipt log
-([cranks.md](references/cranks.md), [delegation.md](references/delegation.md)). This skill's 2.0 behavior was verified on `v2.0.0` (`9456c18`). Releases through
-[v2.1.2](https://github.com/magicblock-labs/magicblock-validator/releases/tag/v2.1.2) change
-settlement retry, undelegation, shutdown order, and history RPC encoding (`getBlock` and
-`getTransaction` now honor the requested encoding and error above the base58 limit instead of
-falling back to base64, `getTransaction` omits placeholder `transactionIndex: 0`, and new
-self-hosted leaders must run `magicblock setup-validator` to provision the fee vault); read the
-release notes before relying on exact fee or limit numbers. Check `getVersion` on the target ER:
-2.x reports `core`, 1.x reports `magicblock-core`.
+([cranks.md](references/cranks.md), [delegation.md](references/delegation.md)). This skill's 2.x commit-fee, commit-limit, and 10 KiB account-size rules are verified through
+[v2.1.2](https://github.com/magicblock-labs/magicblock-validator/releases/tag/v2.1.2) (`a568b50`);
+scheduling and intent lifecycle behavior was verified on `v2.0.0` (`9456c18`). Releases through
+`v2.1.2` change settlement retry, undelegation, shutdown order, and history RPC encoding
+(`getBlock` and `getTransaction` now honor the requested encoding and error above the base58 limit
+instead of falling back to base64, `getTransaction` omits placeholder `transactionIndex: 0`, and
+new self-hosted leaders must run `magicblock setup-validator` to provision the fee vault). Check
+`getVersion` on the target ER: 2.x reports `core`, 1.x reports `magicblock-core`.
 
 **SDK lines.** `0.18.x` of `ephemeral-rollups-sdk` (Rust) and `@magicblock-labs/ephemeral-rollups-sdk`
 (npm dist-tag `legacy`, now `0.18.2`) supports validator 1.x and 2.x. Keep it for an existing 0.18

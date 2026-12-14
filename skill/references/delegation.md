@@ -498,7 +498,7 @@ still works but occupies the same PDA; see
 
 ### Accounts that cannot be committed
 
-Validators (verified on the former live 1.x head `8886db2` / `v1.1.1`, and 2.0 keeps the same size check) refuse to schedule a commit or
+Validators (verified on the former live 1.x head `8886db2` / `v1.1.1` and unchanged at `v2.1.2`) refuse to schedule a commit or
 commit-and-undelegate for:
 
 - An account whose data is larger than 10,240 bytes (`MAX_PERMITTED_DATA_INCREASE`). The log reads

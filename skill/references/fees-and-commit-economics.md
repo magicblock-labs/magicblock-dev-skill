@@ -460,11 +460,10 @@ which still has the `100_000` fee.
 ## Validator 2.0 changes
 
 On 2026-12-14 every public ER, devnet and mainnet, runs `2.1.2` (`a568b50`; GitHub Latest
-release and npm `latest`). Validator 2.0 source changes these economics relative to the `v1.1.1`
-tag (verified through `v2.0.4`; the v2.0.7–v2.1.2 release notes describe settlement-retry,
-undelegation, and shutdown fixes, so re-check the fee code at
-[`v2.1.2`](https://github.com/magicblock-labs/magicblock-validator/releases/tag/v2.1.2) before
-quoting exact amounts):
+release and npm `latest`). Validator 2.x source changes these economics relative to the `v1.1.1`
+tag (verified through [`v2.1.2`](https://github.com/magicblock-labs/magicblock-validator/releases/tag/v2.1.2),
+where `core/src/intent/mod.rs` keeps `ACTUAL_COMMIT_LIMIT = 25`, `COMMIT_FEE_LAMPORTS = 1_000_000`,
+and `COMPUTE_UNIT_PRICE_MICRO_LAMPORTS = 50_000`):
 
 - The per-account live commit fee after the threshold is `1_000_000` lamports, the value `8886db2`
   already charges.
