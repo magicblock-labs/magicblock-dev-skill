@@ -113,10 +113,10 @@ dlp-api 4.0 removed `RENT_FEES_PERCENTAGE`. Do not calculate the session charge 
 rent. The cleanup uses the fixed session/commit formula above and uses
 `PROTOCOL_FEES_PERCENTAGE = 10` only for distribution.
 
-Do not read these amounts from `ephemeral_rollups_sdk::dlp_api::consts`. SDK `0.17.3` and `0.18.0` re-export
-dlp-api `3.1.0`, whose `COMMIT_FEE_LAMPORTS = 100_000` and `SESSION_FEE_LAMPORTS = 300_000` are the
-values from before the 10x increase. dlp-api `4.0.1` has `1_000_000` and `3_000_000`, which match the
-deployed program.
+Do not read these amounts from `ephemeral_rollups_sdk::dlp_api::consts`. Every SDK release through
+`0.20.1` re-exports dlp-api `3.x` (`3.1.0` since SDK `0.16.0`), whose `COMMIT_FEE_LAMPORTS = 100_000`
+and `SESSION_FEE_LAMPORTS = 300_000` are the values from before the 10x increase. dlp-api `4.0.1` and
+later have `1_000_000` and `3_000_000`, which match the deployed program.
 
 ### Measured deposits and refunds
 
@@ -390,8 +390,10 @@ Use `lamportsDelegatedTransferIx` for the SDK's sponsored base-to-ER top-up flow
 [lamports-topup.md](lamports-topup.md) for its routing, salt, setup-charge, and retry rules. Its setup
 charge comes from the Ephemeral SPL Token program and must not be confused with the Delegation
 Program's `3_000_000`-lamport session fee. eSPL #161 raised that charge from `300_000` to `3_000_000`
-lamports. Measured on the deployed binaries on 2026-11-19, devnet charges `3_000_000` and mainnet
-still charges `300_000`; read the deployed program's constant rather than assuming either.
+lamports (`SPONSORED_LAMPORTS_TRANSFER_SETUP_LAMPORTS` in eSPL `41476b7`
+`e-token-api/src/consts.rs`). Devnet and mainnet now run that same build, so both charge
+`3_000_000`. If you are budgeting, confirm the constant against the program deployed on the target
+cluster.
 
 The Delegation Program also exposes `top_up_ephemeral_balance`. It creates a zero-data ephemeral
 balance PDA if needed and transfers the requested lamports into it. That instruction adds no explicit

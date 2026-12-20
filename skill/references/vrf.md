@@ -32,13 +32,13 @@ ephemeral-rollups-sdk = { version = "0.18.2", features = ["anchor", "vrf"] }
 Use the scoped API below: `ephemeral_rollups_sdk::vrf`,
 `create_request_randomness_ix_const`, `#[vrf]`, and `#[vrf_callback]`.
 
-Do not use SDK `0.20.0` for VRF: `#[vrf]` does not compile there (`error[E0433]: cannot find
-slot_hashes in sysvar`, because its required anchor-lang 1.2.2 pulls solana-program 4.0). `0.20.1`
-(crates.io latest, 2026-12-08) fixes `#[vrf]` compilation with Anchor 1.x and reduces
-`#[vrf_callback]` compute usage, and `0.18.2` derives the VRF callback identity at compile time
-([v0.20.1](https://github.com/magicblock-labs/ephemeral-rollups-sdk/releases/tag/v0.20.1),
-[v0.18.2](https://github.com/magicblock-labs/ephemeral-rollups-sdk/releases/tag/v0.18.2)). If you
-use the 0.20 line, pin at least `0.20.1`.
+VRF requires SDK `0.18.2+` on the 0.18 line or `0.20.1+` on the 0.20 line. On `0.18.0`, `0.18.1`,
+and `0.20.0`, `#[vrf_callback]` derives the identity PDA at runtime inside its `address` constraint
+(hundreds of thousands of CU), which exceeds the oracle's callback budget, so callbacks can fail
+after the request fee is paid. `0.20.0` also fails to compile `#[vrf]` (`error[E0433]: cannot find
+slot_hashes in sysvar`). Fixed in
+[v0.18.2](https://github.com/magicblock-labs/ephemeral-rollups-sdk/releases/tag/v0.18.2) (#357) and
+[v0.20.1](https://github.com/magicblock-labs/ephemeral-rollups-sdk/releases/tag/v0.20.1) (#358).
 
 **The request function names swapped in SDK 0.17.0.** In 0.16.x, `create_request_randomness_ix` was
 the deprecated *legacy global-identity* request and `create_request_scoped_randomness_ix` was the
@@ -84,6 +84,10 @@ const PROGRAM_IDENTITY: Pubkey = program_identity_pubkey(&crate::ID);
 
 ```rust
 pub fn roll_dice(ctx: Context<DoRollDiceCtx>, client_seed: u8) -> Result<()> {
+    // One live request per player: blocks rerolls until the callback lands.
+    require!(!ctx.accounts.player.pending, DiceError::RollPending);
+    ctx.accounts.player.pending = true;
+
     let params = RequestRandomnessParams {
         payer: ctx.accounts.payer.key(),
         oracle_queue: ctx.accounts.oracle_queue.key(),
@@ -112,16 +116,14 @@ pub fn roll_dice(ctx: Context<DoRollDiceCtx>, client_seed: u8) -> Result<()> {
 pub struct DoRollDiceCtx<'info> {
     #[account(mut)]
     pub payer: Signer<'info>,
-    #[account(seeds = [PLAYER, payer.key().to_bytes().as_slice()], bump)]
+    #[account(mut, seeds = [PLAYER, payer.key().to_bytes().as_slice()], bump)]
     pub player: Account<'info, Player>,
-    /// CHECK: The oracle queue
+    /// CHECK: Production oracle queues only (test queues are forgeable, see below)
     #[account(
         mut,
         constraint =
             oracle_queue.key() == vrf::consts::DEFAULT_QUEUE ||
-            oracle_queue.key() == vrf::consts::DEFAULT_EPHEMERAL_QUEUE ||
-            oracle_queue.key() == vrf::consts::DEFAULT_TEST_QUEUE ||
-            oracle_queue.key() == vrf::consts::DEFAULT_EPHEMERAL_TEST_QUEUE
+            oracle_queue.key() == vrf::consts::DEFAULT_EPHEMERAL_QUEUE
     )]
     pub oracle_queue: UncheckedAccount<'info>,
 }
@@ -135,8 +137,10 @@ pub fn callback_roll_dice(
     randomness: [u8; 32],
     client_seed: u8, // matches the callback_args passed in the request
 ) -> Result<()> {
-    let rnd_u8 = vrf::rnd::random_u8_with_range(&randomness, 1, 6);
     let player = &mut ctx.accounts.player;
+    require!(player.pending, DiceError::NoPendingRoll); // reject duplicate/unsolicited callbacks
+    player.pending = false;
+    let rnd_u8 = vrf::rnd::random_u8_with_range(&randomness, 1, 6);
     player.last_result = rnd_u8;
     player.rollnum = player.rollnum.saturating_add(1);
     Ok(())
@@ -150,16 +154,29 @@ pub struct CallbackRollDiceCtx<'info> {
 }
 ```
 
+`Player` carries a `pending: bool`; `DiceError` is the program's error enum. Without the flag a user
+can re-request (reroll) until they like the result. The flag alone does not correlate a callback
+with a specific request: if a request can be purged without a callback, store a request nonce or
+slot, give an authorized timeout path that clears `pending`, and reject callbacks for a superseded
+request. See [Request lifecycle and recovery](#request-lifecycle-and-recovery).
+
 ## Two required macros
 
 Both contexts require a macro:
 
 - **`#[vrf]`** on the *request* context — injects the `program_identity`, `vrf_program`,
   `slot_hashes`, and `system_program` accounts plus the `invoke_signed_vrf` helper. Omit it and
-  `invoke_signed_vrf` does not exist, so the program will not compile.
+  `invoke_signed_vrf` does not exist, so the program will not compile. `invoke_signed_vrf` CPIs to
+  the instruction's `program_id`, which the SDK builders set to `VRF_PROGRAM_ID`. If you declare any
+  of these fields yourself, the macro skips injecting it (for `vrf_program`, the typed
+  `Program<VrfProgram>`), so keep your declaration typed and constrained.
 - **`#[vrf_callback]`** on the *callback* context — injects a `vrf_program_identity: Signer` bound
   to this program's scoped identity PDA. Omit it and the struct still
-  compiles, but the callback has no identity check and accepts spoofed randomness.
+  compiles, but the callback has no identity check and accepts spoofed randomness. Do not declare
+  `vrf_program_identity` yourself: the macro then leaves your field untouched and adds no `Signer` or
+  `address` constraint, so the callback is spoofable. If you must declare it, make it a `Signer` with
+  `address` set to a `const` built as `Pubkey::new_from_array(scoped_vrf_identity_const(&crate::ID).0)`
+  (the function returns `([u8; 32], u8)`; this is what the macro itself does).
 
 ## Oracle Queue Constants
 
@@ -190,14 +207,47 @@ Mainnet and Devnet share the same default queue addresses — only the cluster
 differs. Localnet uses dedicated test queues that the local validator clones
 from Devnet.
 
+Never accept the test queues in production code. The test oracle's private key is committed publicly
+in `solana-vrf` (`program/tests/fixtures`), so anyone can fulfill test-queue requests themselves and
+know each outcome before it lands. Accept `DEFAULT_TEST_QUEUE` / `DEFAULT_EPHEMERAL_TEST_QUEUE` only behind a
+localnet/test feature or `cfg` (for example `#[cfg(feature = "localnet")]`) that release builds
+leave off.
+
 ## Non-Anchor (Pinocchio / native) programs
 
 VRF is also supported outside Anchor via the `ephemeral-rollups-pinocchio` crate
 (`ephemeral_rollups_pinocchio::vrf` — `RequestRandomness` / `RequestRandomnessCpi`,
-`scoped_vrf_identity`, `random_u8_with_range`). The flow is the same
-(request → oracle callback), but you validate the program identity manually against
-`scoped_vrf_identity(program_id)` instead of relying on the `#[vrf_callback]` macro. See the
-Pinocchio `roll-dice` example in the engine examples repo.
+`scoped_vrf_identity_const`, `random_u8_with_range`). The flow is the same
+(request → oracle callback), but the callback validates the VRF identity manually instead of
+relying on the `#[vrf_callback]` macro. Compare against a `const`, and require the signer flag:
+the address is public, so only its signer privilege proves the VRF program invoked the callback.
+
+```rust
+use ephemeral_rollups_pinocchio::vrf::scoped_vrf_identity_const;
+
+const VRF_PROGRAM_IDENTITY: Address =
+    Address::new_from_array(scoped_vrf_identity_const(&crate::ID).0);
+
+if vrf_program_identity.address() != &VRF_PROGRAM_IDENTITY {
+    return Err(ProgramError::InvalidSeeds);
+}
+if !vrf_program_identity.is_signer() {
+    return Err(ProgramError::MissingRequiredSignature);
+}
+```
+
+**Pinocchio request handlers must check the VRF program and queue themselves.**
+`RequestRandomnessCpi::invoke_signed` CPIs into whatever `vrf_program` account the caller passed,
+signed with your program's identity PDA, and does not check it against `VRF_PROGRAM_ID` (through at
+least SDK `0.18.2` / `0.20.1`). An attacker can pass their own program as `vrf_program`, receive the
+identity signature, and use it to request randomness for your program with any callback
+discriminator, accounts, and args. Before invoking, require
+`vrf_program.address() == &VRF_PROGRAM_ID` and that `oracle_queue` is an allowlisted production
+queue (`DEFAULT_QUEUE` / `DEFAULT_EPHEMERAL_QUEUE`). Anchor's `#[vrf]` is not affected (see
+[Two required macros](#two-required-macros)).
+
+The Pinocchio `roll-dice` examples in the engine examples repo show the callback checks, but their
+request handlers lack the `vrf_program` and queue checks: do not copy them as-is.
 
 ## Request Lifecycle and Recovery
 

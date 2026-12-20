@@ -89,7 +89,8 @@ cancellation, PDA, and verification helpers from `ephemeral-rollups-pinocchio` (
 5. When due, MagicBlock's public cranker (or your own `hydra-cranker`) submits `[Trigger, ...scheduled]`.
    Each privileged handler authenticates the caller with `require_hydra_crank`.
 6. Cancel early via `ephemeral_rollups_sdk::crank::hydra::ephemeral::cancel` (signed by `authority`)
-   or let `remaining` reach 0, then commit/undelegate separately when state must settle to Solana.
+   or let a finite `remaining` count reach 0, then commit/undelegate separately when state must settle
+   to Solana. `remaining: 0` at creation means run forever, not zero runs.
 
 Target accounts must remain delegated and writable on that ER for every iteration. Undelegating or
 closing them while a crank is active causes predictable trigger failures; cancel first or make the
@@ -104,6 +105,9 @@ scheduled instruction handle terminal state safely.
   `Clock::get()?.slot` on the ER (or `rollup_slot` from the ER RPC off-chain) and set e.g.
   `Clock::get()?.slot + args.interval_slots`. Passing `0` makes the crank immediately overdue (so
   iterations fire back-to-back or become eligible for stale cleanup).
+- **Validate `remaining`:** Hydra converts `remaining: 0` on create to `REMAINING_INFINITE`
+  (`u64::MAX`), so the crank runs forever. For a finite crank, require `iterations > 0` and an upper
+  bound before passing it through.
 - **Set `authority` explicitly:** Record a cancellation authority so you can cancel the crank with
   `crank::hydra::ephemeral::cancel` and control cleanup refunds.
 - **No signers and no crank PDA in scheduled metas:** Hydra rejects any signer meta in a scheduled
@@ -122,6 +126,11 @@ use hydra_api::instruction::{SchedMeta, ScheduledIx};
 
 let (expected_crank, _) = find_ephemeral_crank_pda(&sponsor.key().to_bytes(), &seed);
 require_keys_eq!(crank.key(), Pubkey::new_from_array(expected_crank.to_bytes()));
+// `remaining: 0` means infinite; bound finite cranks.
+require!(
+    iterations > 0 && iterations <= MAX_ITERATIONS,
+    CrankError::InvalidIterations
+);
 
 hydra_cpi::create(
     &sponsor,
@@ -236,7 +245,8 @@ Test:
 - instruction appended after the crank's scheduled run (must fail with `IncorrectAuthority`);
 - trigger from a different crank PDA created by another payer (must fail with `IncorrectAuthority`);
 - authorized cancel by `authority`, unauthorized cancel rejection, and absence of later mutations;
-- duplicate execution / idempotency and finite iteration exhaustion (`remaining` reaching 0);
+- duplicate execution / idempotency, finite iteration exhaustion (`remaining` reaching 0), and
+  rejection of `iterations == 0` for a finite crank;
 - account undelegation or closure while scheduled;
 - commit/undelegation after the crank stops.
 

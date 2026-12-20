@@ -128,10 +128,11 @@ is not delegated. Delegate first, then top up.
 
 The payer pays the base-layer transaction fee, the `amount` being shuttled, and the fixed
 sponsored-transfer setup charge `SPONSORED_LAMPORTS_TRANSFER_SETUP_LAMPORTS`. Ephemeral SPL Token #161
-raised it from `300_000` to `3_000_000` lamports. On 2026-11-13 devnet charged `3_000_000` and
-mainnet still charged `300_000` until its pending upgrade runs. Check the deployed program for the
-target cluster (see [ephemeral-spl-token.md](ephemeral-spl-token.md#deployment-status)) and require a
-balance comfortably above that total.
+raised it from `300_000` to `3_000_000` lamports (eSPL `41476b7`, `e-token-api/src/consts.rs`).
+Devnet and mainnet both run that build and charge `3_000_000`. If you are budgeting, confirm the
+constant against the program deployed on the target cluster (see
+[ephemeral-spl-token.md](ephemeral-spl-token.md#deployment-status)) and require a balance comfortably
+above that total.
 
 This setup charge belongs to the Ephemeral SPL Token sponsored-transfer flow. #161 set it equal to the
 Delegation Program's `3_000_000`-lamport session fee, but it is a separate charge, so budget for both
