@@ -126,8 +126,9 @@ Use Anchor with `ephemeral-rollups-sdk`; native and Pinocchio are also supported
   (0.16 called it `create_request_scoped_randomness_ix`); 0.18 deprecates it in favour of
   `create_request_randomness_ix_const`. Use at least `0.18.2` (0.18 line) or `0.20.1` (0.20 line):
   on `0.18.0`, `0.18.1`, and `0.20.0` the callback identity check can exceed the callback compute
-  budget, so paid requests fail, and `0.20.0` does not compile `#[vrf]`. Pinocchio request handlers
-  must check `vrf_program == VRF_PROGRAM_ID` before `RequestRandomnessCpi::invoke_signed`. See
+  budget, so paid requests fail, and `0.20.0` does not compile `#[vrf]`. Pinocchio programs need
+  `0.18.3` / `0.20.2`, where `RequestRandomnessCpi::invoke_signed` rejects any `vrf_program` other
+  than `VRF_PROGRAM_ID`; on older versions check it yourself. Either way, allowlist the oracle queue. See
   [vrf.md](references/vrf.md).
 
 **Non-Anchor programs:** use the

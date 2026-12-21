@@ -39,6 +39,8 @@ after the request fee is paid. `0.20.0` also fails to compile `#[vrf]` (`error[E
 slot_hashes in sysvar`). Fixed in
 [v0.18.2](https://github.com/magicblock-labs/ephemeral-rollups-sdk/releases/tag/v0.18.2) (#357) and
 [v0.20.1](https://github.com/magicblock-labs/ephemeral-rollups-sdk/releases/tag/v0.20.1) (#358).
+Pinocchio programs need `0.18.3+` / `0.20.2+`: earlier `RequestRandomnessCpi` signs for any
+`vrf_program` (#372, #373; see [Pinocchio request handlers](#non-anchor-pinocchio--native-programs)).
 
 **The request function names swapped in SDK 0.17.0.** In 0.16.x, `create_request_randomness_ix` was
 the deprecated *legacy global-identity* request and `create_request_scoped_randomness_ix` was the
@@ -236,18 +238,19 @@ if !vrf_program_identity.is_signer() {
 }
 ```
 
-**Pinocchio request handlers must check the VRF program and queue themselves.**
-`RequestRandomnessCpi::invoke_signed` CPIs into whatever `vrf_program` account the caller passed,
-signed with your program's identity PDA, and does not check it against `VRF_PROGRAM_ID` (through at
-least SDK `0.18.2` / `0.20.1`). An attacker can pass their own program as `vrf_program`, receive the
-identity signature, and use it to request randomness for your program with any callback
-discriminator, accounts, and args. Before invoking, require
-`vrf_program.address() == &VRF_PROGRAM_ID` and that `oracle_queue` is an allowlisted production
-queue (`DEFAULT_QUEUE` / `DEFAULT_EPHEMERAL_QUEUE`). Anchor's `#[vrf]` is not affected (see
+**Pinocchio request handlers: use SDK `0.18.3` / `0.20.2` or later, and check the queue.**
+Through `0.18.2` / `0.20.1`, `RequestRandomnessCpi::invoke_signed` CPIs into whatever `vrf_program`
+account the caller passed, signed with your program's identity PDA. An attacker can pass their own
+program as `vrf_program`, receive the identity signature, and use it to request randomness for your
+program with any callback discriminator, accounts, and args. `0.18.3` and `0.20.2` return
+`IncorrectProgramId` unless `vrf_program` is `VRF_PROGRAM_ID` (#372, #373). On older versions,
+require `vrf_program.address() == &VRF_PROGRAM_ID` yourself before invoking. On every version,
+require that `oracle_queue` is an allowlisted production queue
+(`DEFAULT_QUEUE` / `DEFAULT_EPHEMERAL_QUEUE`); the SDK does not check it. Anchor's `#[vrf]` is not affected (see
 [Two required macros](#two-required-macros)).
 
 The Pinocchio `roll-dice` examples in the engine examples repo show the callback checks, but their
-request handlers lack the `vrf_program` and queue checks: do not copy them as-is.
+request handlers lack the queue check and predate the SDK `vrf_program` check: do not copy them as-is.
 
 ## Request Lifecycle and Recovery
 
