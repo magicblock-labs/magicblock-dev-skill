@@ -43,7 +43,13 @@ already on `@solana/kit`, and avoid those three paths until a release includes t
 
 ```typescript
 import { AnchorProvider, Program, Wallet } from "@coral-xyz/anchor";
-import { Connection, PublicKey, Transaction } from "@solana/web3.js";
+import {
+  Connection,
+  PublicKey,
+  SolanaJSONRPCError,
+  SolanaJSONRPCErrorCode,
+  Transaction,
+} from "@solana/web3.js";
 import {
   DELEGATION_PROGRAM_ID,
   GetCommitmentSignature,
@@ -276,13 +282,22 @@ async function waitForBaseOwner(
   while (Date.now() < deadline) {
     // Bound each RPC call too, so a stalled request cannot outlive the deadline.
     let timer: ReturnType<typeof setTimeout> | undefined;
-    const info = await Promise.race([
-      baseConnection.getAccountInfo(account, { commitment: "confirmed", minContextSlot }),
-      new Promise<never>((_, reject) => {
-        timer = setTimeout(() => reject(new Error("RPC timeout")), Math.max(deadline - Date.now(), 0));
-      }),
-    ]).finally(() => clearTimeout(timer));
-    if (info?.owner.equals(expectedOwner)) return;
+    try {
+      // getAccountInfoAndContext keeps the typed RPC error; getAccountInfo rewraps it as a plain Error.
+      const { value: info } = await Promise.race([
+        baseConnection.getAccountInfoAndContext(account, { commitment: "confirmed", minContextSlot }),
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(() => reject(new Error("RPC timeout")), Math.max(deadline - Date.now(), 0));
+        }),
+      ]).finally(() => clearTimeout(timer));
+      if (info?.owner.equals(expectedOwner)) return;
+    } catch (error) {
+      // A node that has not reached minContextSlot yet is behind, not wrong: retry it.
+      const behind =
+        error instanceof SolanaJSONRPCError &&
+        error.code === SolanaJSONRPCErrorCode.JSON_RPC_SERVER_ERROR_MIN_CONTEXT_SLOT_NOT_REACHED;
+      if (!behind) throw error;
+    }
     await new Promise((resolve) => setTimeout(resolve, 2_000));
   }
   throw new Error(`${account.toBase58()} is not yet owned by ${expectedOwner.toBase58()} on base`);

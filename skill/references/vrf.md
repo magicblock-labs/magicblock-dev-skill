@@ -85,10 +85,30 @@ const PROGRAM_IDENTITY: Pubkey = program_identity_pubkey(&crate::ID);
 ## Request Randomness
 
 ```rust
+// Longer than the oracle's normal fulfillment time. Unix time works on base and on an ER alike.
+pub const REQUEST_TIMEOUT_SECS: i64 = 600;
+
 pub fn roll_dice(ctx: Context<DoRollDiceCtx>, client_seed: u8) -> Result<()> {
-    // One live request per player: blocks rerolls until the callback lands.
-    require!(!ctx.accounts.player.pending, DiceError::RollPending);
-    ctx.accounts.player.pending = true;
+    let now = Clock::get()?.unix_timestamp;
+    let nonce = {
+        let player = &mut ctx.accounts.player;
+        // One live request per player blocks rerolls until its callback lands. A request with no
+        // callback after the timeout (for example one the oracle purged) can be replaced; the
+        // nonce check in the callback then rejects its late callback.
+        if player.pending_nonce != 0 {
+            require!(
+                now >= player.pending_since.saturating_add(REQUEST_TIMEOUT_SECS),
+                DiceError::RollPending
+            );
+        }
+        player.next_nonce += 1;
+        player.pending_nonce = player.next_nonce;
+        player.pending_since = now;
+        player.pending_nonce
+    };
+    // Callback args are appended after `randomness` and decoded in order: nonce (u64 LE), seed.
+    let mut callback_args = nonce.to_le_bytes().to_vec();
+    callback_args.push(client_seed);
 
     let params = RequestRandomnessParams {
         payer: ctx.accounts.payer.key(),
@@ -103,7 +123,7 @@ pub fn roll_dice(ctx: Context<DoRollDiceCtx>, client_seed: u8) -> Result<()> {
             is_writable: true,
         }]),
         // Extra args forwarded to the callback
-        callback_args: Some(vec![client_seed]),
+        callback_args: Some(callback_args),
         ..Default::default()
     };
     let ix = create_request_randomness_ix_const(params, PROGRAM_IDENTITY);
@@ -137,11 +157,16 @@ pub struct DoRollDiceCtx<'info> {
 pub fn callback_roll_dice(
     ctx: Context<CallbackRollDiceCtx>,
     randomness: [u8; 32],
-    client_seed: u8, // matches the callback_args passed in the request
+    nonce: u64,      // matches the callback_args passed in the request
+    client_seed: u8,
 ) -> Result<()> {
     let player = &mut ctx.accounts.player;
-    require!(player.pending, DiceError::NoPendingRoll); // reject duplicate/unsolicited callbacks
-    player.pending = false;
+    // Reject unsolicited, duplicate, and superseded (timed-out) callbacks.
+    require!(
+        player.pending_nonce != 0 && nonce == player.pending_nonce,
+        DiceError::NoPendingRoll
+    );
+    player.pending_nonce = 0;
     let rnd_u8 = vrf::rnd::random_u8_with_range(&randomness, 1, 6);
     player.last_result = rnd_u8;
     player.rollnum = player.rollnum.saturating_add(1);
@@ -156,11 +181,15 @@ pub struct CallbackRollDiceCtx<'info> {
 }
 ```
 
-`Player` carries a `pending: bool`; `DiceError` is the program's error enum. Without the flag a user
-can re-request (reroll) until they like the result. The flag alone does not correlate a callback
-with a specific request: if a request can be purged without a callback, store a request nonce or
-slot, give an authorized timeout path that clears `pending`, and reject callbacks for a superseded
-request. See [Request lifecycle and recovery](#request-lifecycle-and-recovery).
+`Player` carries `next_nonce: u64`, `pending_nonce: u64` (0 means no live request), and
+`pending_since: i64`; `DiceError` is the program's error enum. Without the pending request a user can
+re-request (reroll) until they like the result. The nonce ties each callback to one request, and the
+timeout lets only the player (the `payer` the `player` PDA is derived from) replace a request the
+oracle never answered, so a purged request cannot block the player forever. Keep the callback
+unable to fail for a valid request (no extra accounts the player controls, no checks the player can
+trip): a failed callback can still expose the randomness on chain, and the timeout would then let the
+player discard an outcome they saw. See
+[Request lifecycle and recovery](#request-lifecycle-and-recovery).
 
 ## Two required macros
 
