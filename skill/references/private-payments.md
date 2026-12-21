@@ -174,8 +174,9 @@ The client must:
    that relay picks the RPC server-side, so your endpoint check would not bind it. Public routes may submit directly or call
    `POST /v1/transaction/send` with the signed transaction.
 
-`from` and `fees` are transfer-specific. Fee strings are in lamports or token base units and return
-`"0"` when not charged. Do not calculate user totals from `amount` alone when fees are present.
+`from` is transfer-specific. Builder responses share `fees` (operation fees, excluding network fees
+and rent; may be omitted) and include `sendRpcEndpoint` whenever `sendTo` is `ephemeral`. Fee strings
+are in lamports or token base units and return `"0"` when not charged. Do not calculate user totals from `amount` alone when fees are present.
 
 The `/v1/swap/swap` endpoint has its own response shape (see Swap section).
 
@@ -213,6 +214,10 @@ Submit a **signed** serialized transaction to the target returned by a builder e
 `transactionBase64`, `sendTo`, and the builder's `sendRpcEndpoint` when targeting an ER. To request
 confirmation, send `confirm: true` together with the returned `recentBlockhash` and
 `lastValidBlockHeight`.
+
+An ephemeral transaction sent without `cluster` or `sendRpcEndpoint` goes to the rollup it was built
+for; when the API cannot match it to one it returns `502`. Private routes should not use this relay
+at all (see the client steps above).
 
 The response includes `signature`, `confirmed`, `confirmationRpcEndpoint`, and
 `confirmationRequiresAuthToken`. If confirmation requires auth, pass the bearer token as a header;
@@ -412,10 +417,15 @@ Every private base→base transfer also pays a 0.1% (10 bps) fee in the transfer
 recipient receives `amount` and the sender pays the fees in addition: a 1,000,000-unit transfer
 returns `fees.tokens: "1000"` and moves 1,001,000 out of the sender's token account (verified
 2026-11-19). That debit is without gasless mode: with `gasless: true`, as in the example above, the sender also pays the 0.2 USDC/USDT relay fee (200,000 base units) to the sponsor. A sender balance check of `amount` alone fails. With `false`, the fees are deducted from
-the recipient amount. Gasless mode requires a configured sponsor,
-an approved stablecoin mint (mainnet USDC/USDT or devnet USDC), and a transfer of at least 0.5
-USDC/USDT. It charges a 0.2 USDC/USDT relay fee. If `from` is an
-off-curve PDA owner, gasless mode is ignored because the supported flow requires a wallet sender.
+the recipient amount. Gasless mode (eSPL API #184) requires a configured sponsor (otherwise
+`503`), an approved stablecoin mint (mainnet USDC/USDT or devnet USDC), a `mainnet`/`devnet` cluster
+(private ones included; a custom RPC URL is rejected), at least 0.5 USDC/USDT, and a sender or owner
+other than the sponsor. It charges a 0.2 USDC/USDT relay fee. Rejections are `400`
+`INVALID_GASLESS_<TRANSFER|DEPOSIT|WITHDRAW>_<AMOUNT|MINT|CLUSTER|OWNER>`. If a transfer's `from`
+is an off-curve PDA owner, gasless mode is ignored (no sponsor is used); deposits and withdrawals
+reject an off-curve owner (`_OWNER`), as does a gasless owner equal to the sponsor. When the sponsor
+is not signing the request (no gasless), its address cannot be the fee payer or any instruction
+account (`400 INVALID_SPONSOR_ACCOUNT`).
 
 For a stealth handle destination, first initialize it through `POST /v1/spl/stealth-pool`. Handle bytes
 are exact and case-sensitive; the service does not trim, lowercase, or normalize them. A handle may map
@@ -532,7 +542,9 @@ Get the ephemeral-rollup SPL token balance for an address. Reads the owner's ATA
 
 **Query params:** same as `/v1/spl/balance` (`address`, `mint`, optional `cluster`).
 
-Response has `"location": "ephemeral"`. Returns `400 MISSING_AUTH_TOKEN` if the header is absent.
+Response has `"location": "ephemeral"`. Returns `400 MISSING_AUTH_TOKEN` if the header is absent,
+`balance: "0"` with `delegation: { status: "undelegated" }` when the eATA is not delegated, and
+`400 EATA_DELEGATED_ELSEWHERE` when it is delegated to a validator other than this rollup's.
 
 ---
 
@@ -773,5 +785,7 @@ MCP responses include `result.structuredContent` with the same fields as the RES
   `undelegateIx` has no mode flag
 - SPL SOL routes use the native WSOL mint `So11111111111111111111111111111111111111112`. The API can wrap a deficient base-source balance, but WSOL token balance and wallet lamports remain distinct; private swaps do not accept `nativeDestinationAccount`
 - Transfer platform fees require `platformFeeAccount`, are charged in the transferred token, and are supported only when `fromBalance` is `"base"`
-- `gasless` transfers, deposits, and withdrawals require a configured sponsor, an approved stablecoin, and at least 0.5 USDC/USDT, and charge a 0.2 USDC/USDT relay fee. Off-curve senders do not get gasless handling on transfers, and deposits and withdrawals reject them
+- `gasless` transfers, deposits, and withdrawals require a configured sponsor, an approved stablecoin, a `mainnet`/`devnet` cluster (no custom RPC URL), at least 0.5 USDC/USDT, and a sender or owner other than the sponsor, and charge a 0.2 USDC/USDT relay fee. Off-curve senders do not get gasless handling on transfers, and deposits and withdrawals reject them. Without gasless, the sponsor's address cannot be the fee payer or any instruction account (`INVALID_SPONSOR_ACCOUNT`)
+- A transfer whose eATA is delegated to a validator other than the one selected fails with `400 EATA_VALIDATOR_MISMATCH` before funds move
+- Deposits and withdrawals accept an optional `Authorization: Bearer <token>`, used only to find a balance held by the Private Ephemeral Rollup when `cluster` is omitted
 - Auth: `/v1/spl/private-balance` and `/v1/spl/stealth-pool` always require `Authorization: Bearer <token>`. `/v1/spl/transfer`, `/v1/spl/undelegate-ephemeral-ata`, and `/v1/transaction/send` require it when their route or confirmation uses the Private ER; ordinary public builder routes do not
