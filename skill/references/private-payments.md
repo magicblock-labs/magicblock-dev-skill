@@ -30,6 +30,12 @@ identity. Only `mainnet-private` and `devnet-private` route to the TEE (`MTEWGuq
 `visibility: "private"` transfer or private deposit on `mainnet` or `devnet` therefore runs on a
 publicly readable ER. Pass a `-private` cluster on every call when privacy matters.
 
+**Private swaps are different.** `POST /v1/swap/swap` has no `cluster` field, and its `validator`
+defaults to `MAS1Dt9…`, the public `as` ER. A `visibility: "private"` swap therefore queues its delivery
+on the public ER unless you set `validator` to the TEE validator identity (resolve it with router
+`getRoutes` or `getIdentity` on the TEE endpoint). Set `validator` explicitly, and confirm that the swap
+queue runs on that ER before you rely on it for privacy.
+
 On 2026-10-20
 everything on upstream `main` through #148 was live for both devnet and mainnet:
 
@@ -43,9 +49,12 @@ everything on upstream `main` through #148 was live for both devnet and mainnet:
 | `maxDelayMs` cap of 31 days (`2678400000`) for transfers and private swaps (#148) | ✅ | `2678400001` is rejected; `600001` is accepted |
 
 Also live on 2026-11-13: `feeBalance: "ephemeral"` gasless withdrawals (#147, eSPL ix `37`, deployed on
-both clusters). The on-chain program differs by cluster: devnet runs everything through #161, and
-mainnet lacks #158 and #161. The API's `fees.lamports` still reports pre-#161 setup fees. See the
-program table in [ephemeral-spl-token.md](ephemeral-spl-token.md#deployment-status).
+both clusters). Devnet and mainnet both run program build `41476b7` (everything through #161), and
+the API's `fees.lamports` reports the post-#161 setup fees. Neither cluster has #171, so failed
+deliveries of queued transfers can strand funds off the mint's global-vault validator (see
+[Queued private settlement](ephemeral-spl-token.md#queued-private-settlement)). Check the deployed
+program before relying on a feature; see the program table in
+[ephemeral-spl-token.md](ephemeral-spl-token.md#deployment-status).
 
 ## Contents
 
@@ -129,12 +138,48 @@ Private `base → base` transfers may return `version: "v0"` when a useful looku
 
 The client must:
 1. Deserialize `transactionBase64`
-2. Sign with each key in `requiredSigners`
-3. Send to the chain indicated by `sendTo`. When `sendRpcEndpoint` is present, use that exact ER RPC.
-   Either submit directly or call `POST /v1/transaction/send` with the signed transaction.
+2. Decode and verify the server-built transaction against the user's intent before signing: program
+   IDs, fee payer, signer set, destinations, amounts, and any fee transfers. Reject anything
+   unexpected. Upstream `api/src/payments/client.ts` (`paymentTransaction`) does this for checkout
+   payments. For a private deposit, transfer, or swap, also check placement now, before signing: the
+   validator checks under [Constraints and defaults](#constraints-and-defaults), and the submission
+   target, derived from your own request rather than the response. A private transfer with
+   `fromBalance: "ephemeral"` goes to the ER; every other private transfer, every private swap, and
+   every private deposit goes to base. Reject a response whose `sendTo` differs, and reject any `sendRpcEndpoint` on a base
+   target (the API itself rejects that combination). For an ER target, `sendRpcEndpoint` must be
+   exactly the TEE endpoint pinned in your own config
+   (`https://mainnet-tee.magicblock.app` or `https://devnet-tee.magicblock.app`). Do not trust an
+   endpoint because the server returned it, or because it answers `getIdentity` with the TEE identity:
+   any server can return that string. Confirm the source token account is delegated to the TEE
+   identity (router `getDelegationStatus`). For a private deposit, if the owner's eATA is already
+   delegated, it must be delegated to the TEE identity, or the deposit lands on that other ER. If any
+   check fails, do not sign.
+   Check the recipient wherever it is in cleartext: ephemeral→base passes it as an account of
+   `depositAndQueueTransferIx`, and ephemeral→ephemeral transfers to its token account. Routes that
+   carry it as `encryptedDestination` instead (for example private base→ephemeral ix `34` and ix `29`
+   swaps) cannot be checked in a server-built transaction: a builder can swap the ciphertext and keep
+   every visible field correct. For those routes, when you do not run or trust the builder, build the
+   transaction yourself with the TS SDK, which encrypts the destination on the client. For private swaps, either
+   build ix `29` yourself with the SDK's `schedulePrivateTransferIx` (it also encrypts the destination
+   on the client) and append it to the swap transaction, or use only an API deployment you trust with
+   the recipient.
+   Private swaps also differ in shape: the response carries `swapTransaction` and diagnostic
+   `privateTransfer` metadata, without `sendTo` or `requiredSigners`. Deserialize `swapTransaction`,
+   check its fee payer and signers are the user's wallet (plus `payer` if you set one: for private
+   swaps it defaults to `userPublicKey`, and a different `payer` must be a key you control, because it
+   signs the stash ATA creation), check the ix `29` validator argument is the
+   TEE identity, then sign with the user's wallet (and with `payer`, if different) and submit it
+   yourself over your own base RPC.
+3. Sign with each key in `requiredSigners`
+4. Send to the target checked in step 2: base through your own base RPC, ER through the
+   `sendRpcEndpoint` checked there (for private routes, the pinned TEE endpoint). Submit private
+   deposits, transfers, and swaps yourself over those connections, not through `POST /v1/transaction/send`:
+   that relay picks the RPC server-side, so your endpoint check would not bind it. Public routes may submit directly or call
+   `POST /v1/transaction/send` with the signed transaction.
 
-`from` and `fees` are transfer-specific. Fee strings are in lamports or token base units and return
-`"0"` when not charged. Do not calculate user totals from `amount` alone when fees are present.
+`from` is transfer-specific. Builder responses share `fees` (operation fees, excluding network fees
+and rent; may be omitted) and include `sendRpcEndpoint` whenever `sendTo` is `ephemeral`. Fee strings
+are in lamports or token base units and return `"0"` when not charged. Do not calculate user totals from `amount` alone when fees are present.
 
 The `/v1/swap/swap` endpoint has its own response shape (see Swap section).
 
@@ -173,6 +218,10 @@ Submit a **signed** serialized transaction to the target returned by a builder e
 confirmation, send `confirm: true` together with the returned `recentBlockhash` and
 `lastValidBlockHeight`.
 
+An ephemeral transaction sent without `cluster` or `sendRpcEndpoint` goes to the rollup it was built
+for; when the API cannot match it to one it returns `502`. Private routes should not use this relay
+at all (see the client steps above).
+
 The response includes `signature`, `confirmed`, `confirmationRpcEndpoint`, and
 `confirmationRequiresAuthToken`. If confirmation requires auth, pass the bearer token as a header;
 never log or persist a tokenized RPC URL.
@@ -188,7 +237,7 @@ Generate a challenge string for a wallet to sign as part of the login flow.
 | Field | Type | Required | Description |
 |---|---|---|---|
 | pubkey | string (pubkey) | Yes | Wallet that will read private data |
-| cluster | string | No | Defaults to `mainnet`. Use `"mainnet-private"` or `"devnet-private"` for a real challenge (see [Authentication](#authentication)); other values return a `MOCK:` challenge |
+| cluster | string | No | Not auto-routed: pass `"mainnet-private"` or `"devnet-private"` for a real challenge (see [Authentication](#authentication)); other values, or omitting it, return a `MOCK:` challenge |
 
 ```json
 { "challenge": "1234567890" }
@@ -205,7 +254,7 @@ Exchange a wallet-signed challenge for a bearer token.
 | pubkey | string (pubkey) | Yes | The wallet that signed the challenge |
 | challenge | string | Yes | Challenge string returned by `/v1/spl/challenge` |
 | signature | string | Yes | Wallet signature over the challenge |
-| cluster | string | No | Cluster selection |
+| cluster | string | No | Not auto-routed: pass the same `-private` cluster as the challenge |
 
 ```json
 { "token": "1234567890" }
@@ -257,9 +306,9 @@ Deposit SPL tokens from Solana into an ephemeral rollup.
 |---|---|---|---|
 | owner | string (pubkey) | Yes | Wallet address |
 | amount | integer (>=1) | Yes | Base-unit token amount |
-| cluster | string | No | `"mainnet"`, `"devnet"`, or custom RPC URL. Defaults to mainnet |
+| cluster | string | No | `"mainnet"`, `"devnet"`, `"mainnet-private"`, `"devnet-private"`, or custom RPC URL. When omitted, routes to the rollup that already holds the owner's balance, else mainnet (#183). Pass it explicitly |
 | mint | string (pubkey) | No | Defaults to USDC (mainnet: `EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v`, devnet: `4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU`) |
-| validator | string (pubkey) | No | Defaults to ephemeral RPC identity via `getIdentity` |
+| validator | string (pubkey) | No | Defaults to ephemeral RPC identity via `getIdentity`, else the public `MAS1…` ER (see [Constraints and defaults](#constraints-and-defaults)). For private deposits pass the TEE identity and check the built transaction delegates to it before signing |
 | initIfMissing | boolean | No | Initialize the owner's eATA when missing |
 | initVaultIfMissing | boolean | No | Auto-initialize vault if missing |
 | initAtasIfMissing | boolean | No | Auto-initialize ATAs if missing |
@@ -276,7 +325,8 @@ Deposit SPL tokens from Solana into an ephemeral rollup.
   "initAtasIfMissing": true,
   "idempotent": true,
   "private": true,
-  "cluster": "mainnet-private"
+  "cluster": "mainnet-private",
+  "validator": "MTEWGuqxUpYZGFJQcp8tLN7x5v9BSeoFHYWQQ3n3xzo"
 }
 ```
 
@@ -321,6 +371,7 @@ Transfer SPL tokens publicly or privately through an ephemeral rollup.
   "amount": 1000000,
   "visibility": "private",
   "cluster": "mainnet-private",
+  "validator": "MTEWGuqxUpYZGFJQcp8tLN7x5v9BSeoFHYWQQ3n3xzo",
   "fromBalance": "base",
   "toBalance": "base",
   "initIfMissing": true,
@@ -347,11 +398,18 @@ Zero-amount setup transfers and native SOL stay on the legacy cleartext route. S
 [ephemeral-spl-token.md](ephemeral-spl-token.md#magic-atas).
 
 Only private base→base settlement creates a missing recipient token account on base (for the first
-delivered split). A private ephemeral→base split to an owner without a base token account is refunded
-to the sender's existing base token account instead; refunds never create that account, so the sender
-must keep one for the mint. On a program without eSPL #158 (mainnet on 2026-11-19), the refund of a
-transfer queued without the receipt permission pair is rolled back; the API and TS SDK ≥ 0.18.0 add
-the pair. With a `splitAcrossKeys` stealth pool, keys after the first need an existing
+delivered split). A private ephemeral→base split to an owner without a base token account gets a refund attempt
+to the sender's existing base token account instead. The refund is not guaranteed: it can fail
+permanently after its retries (`RefundPermanentlyFailed`), so reconcile the sender's balance; refunds never create that account, so the sender
+must keep one for the mint. On a program without eSPL #158 (mainnet before its 2026-11-20 upgrade),
+the refund of a transfer queued without the receipt permission pair is rolled back; the API and TS
+SDK ≥ 0.18.0 add the pair. Until eSPL #171 is deployed, a queued transfer on a validator other than the
+one holding the mint's global vault is not refunded when delivery fails, so its funds can strand
+(router `getDelegationStatus` on the global vault's eATA shows which validator holds it). A private
+transfer must still queue on the TEE validator. If the vault sits on a different validator, never move
+a private transfer to that validator to keep refunds working: hold it until #171 is deployed, or send it
+on the TEE knowing a failed delivery can strand funds. Confirm the deployed build before relying on
+refunds. With a `splitAcrossKeys` stealth pool, keys after the first need an existing
 token account. See [ephemeral-spl-token.md](ephemeral-spl-token.md#queued-private-settlement).
 
 The live request schema accepts `amount: 0` for specific private base→ephemeral setup/delegation flows;
@@ -362,10 +420,15 @@ Every private base→base transfer also pays a 0.1% (10 bps) fee in the transfer
 recipient receives `amount` and the sender pays the fees in addition: a 1,000,000-unit transfer
 returns `fees.tokens: "1000"` and moves 1,001,000 out of the sender's token account (verified
 2026-11-19). That debit is without gasless mode: with `gasless: true`, as in the example above, the sender also pays the 0.2 USDC/USDT relay fee (200,000 base units) to the sponsor. A sender balance check of `amount` alone fails. With `false`, the fees are deducted from
-the recipient amount. Gasless mode requires a configured sponsor,
-an approved stablecoin mint (mainnet USDC/USDT or devnet USDC), and a transfer of at least 0.5
-USDC/USDT. It charges a 0.2 USDC/USDT relay fee. If `from` is an
-off-curve PDA owner, gasless mode is ignored because the supported flow requires a wallet sender.
+the recipient amount. Gasless mode (eSPL API #184) requires a configured sponsor (otherwise
+`503`), an approved stablecoin mint (mainnet USDC/USDT or devnet USDC), a `mainnet`/`devnet` cluster
+(private ones included; a custom RPC URL is rejected), at least 0.5 USDC/USDT, and a sender or owner
+other than the sponsor. It charges a 0.2 USDC/USDT relay fee. Rejections are `400`
+`INVALID_GASLESS_<TRANSFER|DEPOSIT|WITHDRAW>_<AMOUNT|MINT|CLUSTER|OWNER>`. If a transfer's `from`
+is an off-curve PDA owner, gasless mode is ignored (no sponsor is used); deposits and withdrawals
+reject an off-curve owner (`_OWNER`), as does a gasless owner equal to the sponsor. When the sponsor
+is not signing the request (no gasless), its address cannot be the fee payer or any instruction
+account (`400 INVALID_SPONSOR_ACCOUNT`).
 
 For a stealth handle destination, first initialize it through `POST /v1/spl/stealth-pool`. Handle bytes
 are exact and case-sensitive; the service does not trim, lowercase, or normalize them. A handle may map
@@ -427,9 +490,9 @@ sponsor's signature, so the owner adds their signature without changing the mess
   request uses its own shuttle. A request whose amount the ER balance no longer covers when it runs
   fails in the ER and leaves the balance untouched.
 - Responses report `fees.tokens: "200000"` and `fees.lamports` (sponsor-paid shuttle delegation, or
-  `"0"` with `idempotent: false`). Neither figure includes network fees or rent. On 2026-11-13 the API
-  still reported `"500000"`, while the devnet program charges 3,000,000 lamports since eSPL #161
-  (mainnet stays at 500,000 until it upgrades). Treat the program constants as the source of truth.
+  `"0"` with `idempotent: false`). Neither figure includes network fees or rent. Both clusters charge
+  3,000,000 lamports for shuttle setup since eSPL #161, and the API reports that value. If they ever
+  disagree, treat the program constants as the source of truth.
 - On shuttle flows the relay fee is collected when the base transaction succeeds. With
   `"feeBalance": "ephemeral"` it is instead collected by ix `37` in the ER transaction, so record the
   fee only after that ER transaction executes, not when the base transaction lands. Either way, a later
@@ -482,7 +545,9 @@ Get the ephemeral-rollup SPL token balance for an address. Reads the owner's ATA
 
 **Query params:** same as `/v1/spl/balance` (`address`, `mint`, optional `cluster`).
 
-Response has `"location": "ephemeral"`. Returns `400 MISSING_AUTH_TOKEN` if the header is absent.
+Response has `"location": "ephemeral"`. Returns `400 MISSING_AUTH_TOKEN` if the header is absent,
+`balance: "0"` with `delegation: { status: "undelegated" }` when the eATA is not delegated, and
+`400 EATA_DELEGATED_ELSEWHERE` when it is delegated to a validator other than this rollup's.
 
 ---
 
@@ -539,8 +604,8 @@ Build an unsigned swap transaction from a quote.
 | maxDelayMs | string (numeric) | If private | Max delay in ms. Must be ≤ 2678400000 (31 days) |
 | split | integer (1-14) | If private | Number of queue splits |
 | clientRefId | string (numeric) | No | u64 correlation id attached to each split |
-| validator | string (pubkey) | No | Defaults to `MAS1Dt9qreoRMQ14YQuhg8UTZMMzDdKhmkZMECCzk57` |
-| payer | string (pubkey) | No | Optional fee payer override |
+| validator | string (pubkey) | No | Defaults to `MAS1Dt9qreoRMQ14YQuhg8UTZMMzDdKhmkZMECCzk57` (public `as` ER). There is no `cluster` field: set the TEE validator here for a private swap |
+| payer | string (pubkey) | No | Optional fee payer override; defaults to `userPublicKey`. A different `payer` must also sign |
 | wrapAndUnwrapSol | boolean | No | Wrap/unwrap native SOL when needed |
 | useSharedAccounts | boolean | No | Allow shared accounts for routing |
 | feeAccount | string (pubkey) | No | Token account to collect platform fees |
@@ -587,7 +652,8 @@ The returned transaction is unsigned — the client signs with `userPublicKey` a
   "destination": "7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU",
   "minDelayMs": "0",
   "maxDelayMs": "60000",
-  "split": 1
+  "split": 1,
+  "validator": "<TEE validator identity from getRoutes / getIdentity>"
 }
 ```
 
@@ -626,11 +692,15 @@ The full contract is in upstream `api/PAYMENTS.md`.
 - **Merchant registration:** `POST /v1/merchants/challenge` → wallet signs the message (UTF-8,
   standard padded base64 signature) → `POST /v1/merchants` returns `merchantId` and an `apiKey`.
   `POST /v1/merchants/rotate-key` rotates the key. Merchant calls send
-  `Authorization: Bearer <apiKey>` plus `X-Merchant-Id: <wallet>`.
+  `Authorization: Bearer <apiKey>` plus `X-Merchant-Id: <wallet>`. Keep `apiKey` on the merchant
+  server; never ship it to the browser or a client bundle.
 - **Checkouts:** `POST /v1/payments` creates an order, idempotent per `externalReference`; changed
   terms return `409 PAYMENT_ORDER_CONFLICT`. Reusable offers use `POST /v1/payment-links` and
-  `POST /v1/payment-links/{merchantId}/{linkId}/checkouts`. The response's `accessToken` authorizes
-  the buyer. Keep it out of URLs and logs.
+  `POST /v1/payment-links/{merchantId}/{linkId}/checkouts`. Link checkouts require an
+  `Idempotency-Key` header (UUIDv4): generate one per purchase with `crypto.randomUUID()`, persist it,
+  and reuse it on retries, because a fresh key creates a new purchase. Treat it as a secret, since it
+  recovers that checkout. The response's `accessToken` authorizes the buyer. Keep it out of URLs and
+  logs.
 - **Pay:** `POST /v1/payments/{id}/prepare` returns one SPL transfer plus a `payment:<id>` memo. The
   buyer signs and pays the fee, which must be exactly zero. Settle with
   `POST /v1/payments/{id}/settle`, or through `POST /v1/x402/payments/{id}/pay`
@@ -691,7 +761,9 @@ Stateless Streamable HTTP MCP endpoint (JSON-RPC 2.0). Each request creates a fr
       "initIfMissing": true,
       "initAtasIfMissing": true,
       "initVaultIfMissing": false,
-      "idempotent": true
+      "idempotent": true,
+      "cluster": "mainnet-private",
+      "validator": "MTEWGuqxUpYZGFJQcp8tLN7x5v9BSeoFHYWQQ3n3xzo"
     }
   }
 }
@@ -705,8 +777,8 @@ MCP responses include `result.structuredContent` with the same fields as the RES
 
 - Amounts are always in base units (e.g., 1 USDC = 1,000,000 with 6 decimals)
 - `mint` defaults to USDC when omitted on deposit
-- `validator` defaults to the ephemeral RPC identity resolved via `getIdentity` when omitted, or to `MAS1Dt9qreoRMQ14YQuhg8UTZMMzDdKhmkZMECCzk57` for swaps
-- `cluster` accepts `"mainnet"`, `"devnet"`, `"mainnet-private"`, `"devnet-private"`, or a custom `http(s)` base RPC override
+- `validator` defaults to the ephemeral RPC identity resolved via `getIdentity` when omitted, and falls back to `MAS1Dt9qreoRMQ14YQuhg8UTZMMzDdKhmkZMECCzk57` (public `as` ER) when that lookup fails or returns nothing; swaps, which have no `cluster` field, always get `MAS1…` by default. A `-private` cluster alone does not guarantee private placement: for any private deposit, transfer, or swap pass the TEE validator identity (`MTEWGuqxUpYZGFJQcp8tLN7x5v9BSeoFHYWQQ3n3xzo` on devnet-tee and mainnet-tee) as `validator`, and fail closed unless the built transaction routes to it. The validator is often not a named account, so check the route: queued routes (base→base, ephemeral→base) must use the transfer queue `deriveTransferQueue(mint, TEE_IDENTITY)[0]`, and every validator the transaction delegates to (the shuttle's delegation and the validator encoded in private base→ephemeral ix `34`) must be the TEE identity. Private swaps schedule through eSPL ix `29` (`SchedulePrivateTransfer`), which takes the queue's validator as an instruction argument (`SchedulePrivateTransferArgs.validator`) rather than an account: decode it and require the TEE identity. If you cannot decode a field, build the transaction yourself with the TS SDK and `validator` set to the TEE identity instead of signing the server-built one. Every private route submitted to an ER (ephemeral→ephemeral and ephemeral→base; private swaps execute on base and only their delivery is queued) must also go only to the TEE endpoint pinned in your own config, never one taken from the response or trusted because of its `getIdentity` answer, with the source token account (and for ephemeral→ephemeral an existing destination) delegated to the TEE identity (router `getDelegationStatus`). A destination that does not exist yet is created inside the ER by ix `36` (`EnsureMagicAtaDestination`, with `initIfMissing`); it has no delegation to look up, so accept it only when the transaction is sent to the pinned TEE endpoint. Run all of these checks before signing
+- `cluster` accepts `"mainnet"`, `"devnet"`, `"mainnet-private"`, `"devnet-private"`, or a custom `http(s)` base RPC override. When omitted, SPL requests route to the rollup that already holds the account, else mainnet (#183); pass it explicitly. `challenge` and `login` are not auto-routed and need a `-private` cluster
 - Private transfers and private swaps support `split` and `minDelayMs`/`maxDelayMs` for timing obfuscation. Transfers allow `split` 1–15; swaps allow 1–14. Both cap `maxDelayMs` at `2678400000` (31 days); the program itself sets no upper bound. These delays control scheduling eligibility, not guaranteed settlement time
 - Set `initIfMissing`, `initAtasIfMissing`, and `initVaultIfMissing` all to `true` for the simplest deposit integration
 - `initIfMissing` initializes an eATA, not the validator-scoped transfer queue; mint initialization is a
@@ -716,5 +788,7 @@ MCP responses include `result.structuredContent` with the same fields as the RES
   `undelegateIx` has no mode flag
 - SPL SOL routes use the native WSOL mint `So11111111111111111111111111111111111111112`. The API can wrap a deficient base-source balance, but WSOL token balance and wallet lamports remain distinct; private swaps do not accept `nativeDestinationAccount`
 - Transfer platform fees require `platformFeeAccount`, are charged in the transferred token, and are supported only when `fromBalance` is `"base"`
-- `gasless` transfers, deposits, and withdrawals require a configured sponsor, an approved stablecoin, and at least 0.5 USDC/USDT, and charge a 0.2 USDC/USDT relay fee. Off-curve senders do not get gasless handling on transfers, and deposits and withdrawals reject them
+- `gasless` transfers, deposits, and withdrawals require a configured sponsor, an approved stablecoin, a `mainnet`/`devnet` cluster (no custom RPC URL), at least 0.5 USDC/USDT, and a sender or owner other than the sponsor, and charge a 0.2 USDC/USDT relay fee. Off-curve senders do not get gasless handling on transfers, and deposits and withdrawals reject them. Without gasless, the sponsor's address cannot be the fee payer or any instruction account (`INVALID_SPONSOR_ACCOUNT`)
+- A transfer whose eATA is delegated to a validator other than the one selected fails with `400 EATA_VALIDATOR_MISMATCH` before funds move
+- Deposits and withdrawals accept an optional `Authorization: Bearer <token>`, used only to find a balance held by the Private Ephemeral Rollup when `cluster` is omitted
 - Auth: `/v1/spl/private-balance` and `/v1/spl/stealth-pool` always require `Authorization: Bearer <token>`. `/v1/spl/transfer`, `/v1/spl/undelegate-ephemeral-ata`, and `/v1/transaction/send` require it when their route or confirmation uses the Private ER; ordinary public builder routes do not

@@ -4,17 +4,18 @@
 
 ```bash
 # Devnet
+SOLANA_NETWORK=devnet
 SOLANA_RPC_ENDPOINT=https://rpc.magicblock.app/devnet
 ROUTER_ENDPOINT=https://devnet-router.magicblock.app/
 WS_ROUTER_ENDPOINT=wss://devnet-router.magicblock.app/
 
 # Mainnet
+SOLANA_NETWORK=mainnet
 SOLANA_RPC_ENDPOINT=https://rpc.magicblock.app/mainnet
 ROUTER_ENDPOINT=https://router.magicblock.app/
 
-# Set this from router getDelegationStatus result.fqdn for the account.
-EPHEMERAL_PROVIDER_ENDPOINT=https://devnet-as.magicblock.app/
-EPHEMERAL_WS_ENDPOINT=wss://devnet-as.magicblock.app/
+# Both networks: no fixed ER endpoint variable. Resolve the ER per account from
+# getDelegationStatus result.fqdn on that network's router, and fail if it is missing.
 ```
 
 ## Status JSON API
@@ -193,7 +194,7 @@ git ls-remote --tags \
 
 ```toml
 [dependencies]
-anchor-lang = { version = "1.0.2", features = ["init-if-needed"] }
+anchor-lang = "1.0.2"
 ephemeral-rollups-sdk = { version = "0.18.2", features = ["anchor"] }
 
 # Feature flag picks the Anchor line:
@@ -210,7 +211,9 @@ ephemeral-rollups-sdk = { version = "0.18.2", features = ["anchor"] }
 ```
 
 The `0.18.x` line (`0.18.2`, `0.18.1`, `0.18.0`, like `0.17.3`) depends on `magicblock-magic-program-api` `0.10.1` and
-`magicblock-delegation-program-api` `3.1.0`, even though crates.io has `2.0.0` and `4.0.1`. Do not
+`magicblock-delegation-program-api` `3.1.0`, even though crates.io has newer major versions of both.
+Every SDK release from `0.15.0` through `0.20.1` re-exports a pre-10x dlp-api (`3.0.0`, then
+`3.1.0` from `0.16.0`). Do not
 add a direct `magicblock-magic-program-api` dependency for cranks; legacy Magic Program cranks are
 deprecated in favor of Hydra cranks via the SDK `crank` feature (see [cranks.md](cranks.md)). Do
 not read fee values from the SDK's re-exported `dlp_api::consts`; they are the pre-10x values (see

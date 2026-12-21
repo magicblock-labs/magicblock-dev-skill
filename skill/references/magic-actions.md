@@ -43,8 +43,9 @@ actions. See [delegation.md](delegation.md).
 ## Imports
 
 ```rust
-use ephemeral_rollups_sdk::anchor::action;
-use ephemeral_rollups_sdk::ephem::{CallHandler, MagicIntentBundleBuilder};
+use ephemeral_rollups_sdk::anchor::{action, commit};
+// FoldableIntentBuilder provides build_and_invoke / build_and_invoke_signed on the builders.
+use ephemeral_rollups_sdk::ephem::{CallHandler, FoldableIntentBuilder, MagicIntentBundleBuilder};
 use ephemeral_rollups_sdk::{ActionArgs, ShortAccountMeta};
 ```
 
@@ -52,12 +53,18 @@ use ephemeral_rollups_sdk::{ActionArgs, ShortAccountMeta};
 
 Mark the base-layer instruction that the action will invoke with the
 `#[action]` attribute on its accounts context. This declares the instruction
-as callable from a post-commit action. The macro injects `escrow_auth` and
-`escrow` accounts into this target context; do not add them to the
-`ShortAccountMeta` list manually.
+as callable from a post-commit action. The delegation program's `CallHandlerV2`
+passes the target instruction its accounts in this order: the scheduled
+`ShortAccountMeta` accounts, then `source_program`, `escrow_auth`, and `escrow`.
+The macro appends only `escrow_auth` and `escrow` when the context lacks them, so
+declare `source_program` yourself as the field immediately before them; without it
+every appended name binds one slot off. Do not add any of the three to the
+`ShortAccountMeta` list.
 
 ```rust
 pub fn update_leaderboard(ctx: Context<UpdateLeaderboard>) -> Result<()> {
+    // The authenticated suffix must sit in the named slots, not be shifted out.
+    require!(ctx.remaining_accounts.is_empty(), MyError::Unauthorized);
     let leaderboard = &mut ctx.accounts.leaderboard;
     let counter_info = &mut ctx.accounts.counter.to_account_info();
     let mut data: &[u8] = &counter_info.try_borrow_data()?;
@@ -74,11 +81,35 @@ pub fn update_leaderboard(ctx: Context<UpdateLeaderboard>) -> Result<()> {
 pub struct UpdateLeaderboard<'info> {
     #[account(mut, seeds = [LEADERBOARD_SEED], bump)]
     pub leaderboard: Account<'info, Leaderboard>,
-    /// CHECK: PDA owner depends on whether it is delegated; access pattern
-    /// validates this at the call site.
+    /// CHECK: owner differs between delegated and undelegated states, so the
+    /// seeds pin the canonical counter instead of an owner check.
+    #[account(seeds = [COUNTER_SEED], bump)]
     pub counter: UncheckedAccount<'info>,
+    /// CHECK: program that scheduled the action; `#[action]` does not add it.
+    #[account(address = crate::ID @ MyError::Unauthorized)]
+    pub source_program: UncheckedAccount<'info>,
+    /// CHECK: this program's action-authority PDA. Only this program can sign for it
+    /// on the ER, so this binding authenticates the scheduler.
+    #[account(seeds = [ACTION_AUTHORITY_SEED], bump)]
+    pub escrow_auth: UncheckedAccount<'info>,
+    /// CHECK: signer proves the delegation program dispatched the call
+    /// (explained in the next section). 255 is the `ActionArgs::new` default index.
+    #[account(
+        signer @ MyError::Unauthorized,
+        address = ephemeral_rollups_sdk::pda::ephemeral_balance_pda_from_payer(
+            &escrow_auth.key(),
+            255,
+        ) @ MyError::Unauthorized,
+    )]
+    pub escrow: UncheckedAccount<'info>,
 }
 ```
+
+Declare `escrow_auth` and `escrow` yourself with these constraints; if you leave them to `#[action]`
+they are unchecked `UncheckedAccount`s. The leaderboard is shared state, so `escrow_auth` is bound to
+the program's `ACTION_AUTHORITY_SEED` PDA and the scheduler signs with it
+([Schedule a Commit + Action](#schedule-a-commit--action-from-the-er)). The next section explains why
+the escrow pair alone is not enough.
 
 ## Verify the Caller in the Action Handler
 
@@ -100,8 +131,11 @@ macro injects two accounts for it:
   for rent.
 
 That escrow signature is also the security anchor: only the delegation program can
-sign for `escrow`, so its presence as a `signer` is the one fact proving your
-handler was reached through the real post-commit path — not called directly.
+sign for `escrow`, so its presence as a `signer` proves the delegation program
+dispatched an action for `escrow_auth` somewhere up the call stack. It does not
+prove the delegation program called your handler directly: signer privileges pass
+through CPI, so a program that the delegation program invoked can forward the
+`escrow` signer into your handler with accounts it chose.
 
 ### Why the check is required
 
@@ -120,25 +154,55 @@ reachable via the post-commit machinery" is wrong unless the context enforces it
 
 **Always**, on every `#[action]` context: require `escrow` as `signer` and pin it
 to `ephemeral_balance_pda_from_payer(escrow_auth, 255)` (`ActionArgs::new`
-defaults `escrow_index` to `255`). This proves the delegation program dispatched
-the call for escrow authority `escrow_auth`.
+defaults `escrow_index` to `255`). This proves only that escrow authority
+`escrow_auth` authorized *some* post-commit action. It does not prove *your*
+program scheduled it, or that the accounts came from the delegation program: the
+validator only requires `escrow_authority` to sign the ER transaction, and the
+`escrow` signer can be forwarded through an intermediary program (see above).
+What that means for the handler:
+
+- **Effects only your program should trigger** (anything under a program-owned PDA,
+  shared state, payouts): bind `escrow_auth` to that program PDA, as shown below.
+  Only your program can sign for its own PDA on the ER, so this is the check that
+  authenticates the scheduler.
+- **User-paid actions** (`escrow_auth` is the user's wallet): treat the call as
+  authorized by that user and nothing more. Limit the handler to effects the user
+  could perform directly, and bind the accounts it changes to `escrow_auth` (for
+  example seeds that include `escrow_auth.key()`).
+- **`source_program == crate::ID` and an empty `ctx.remaining_accounts`** are cheap
+  defense in depth against misrouted or padded dispatches (DLP appends
+  `source_program`/`escrow_auth`/`escrow` after the scheduler's accounts, and
+  Anchor passes surplus accounts through as `remaining_accounts`). Neither
+  authenticates the caller: an intermediary can pass your program's account as
+  `source_program` and build an exact-length account list.
 
 ```rust
 pub const ACTION_ESCROW_INDEX: u8 = 255; // ActionArgs::new default
+
+pub fn update_leaderboard(ctx: Context<UpdateLeaderboard>) -> Result<()> {
+    // The authenticated suffix must sit in the named slots, not be shifted out.
+    require!(ctx.remaining_accounts.is_empty(), MyError::Unauthorized);
+    // ... read the counter and update the leaderboard as above
+    Ok(())
+}
 
 #[action]
 #[derive(Accounts)]
 pub struct UpdateLeaderboard<'info> {
     #[account(mut, seeds = [LEADERBOARD_SEED], bump)]
     pub leaderboard: Account<'info, Leaderboard>,
-    /// CHECK: read at the call site.
+    /// CHECK: owner differs between delegated and undelegated states, so the
+    /// seeds pin the canonical counter instead of an owner check.
+    #[account(seeds = [COUNTER_SEED], bump)]
     pub counter: UncheckedAccount<'info>,
 
-  /// CHECK: program that scheduled the action.
-  #[account(address = crate::ID @ MyError::Unauthorized)]
-  pub source_program: UncheckedAccount<'info>,
+    /// CHECK: program that scheduled the action; must sit right before `escrow_auth`.
+    #[account(address = crate::ID @ MyError::Unauthorized)]
+    pub source_program: UncheckedAccount<'info>,
 
-    /// CHECK: payer identity the action was scheduled with.
+    /// CHECK: this program's action-authority PDA. Only this program can sign for it
+    /// on the ER, so this binding authenticates the scheduler.
+    #[account(seeds = [ACTION_AUTHORITY_SEED], bump)]
     pub escrow_auth: UncheckedAccount<'info>,
     /// CHECK: only the delegation program can sign for this PDA, so `signer`
     /// proves the call arrived through the real post-commit path.
@@ -153,19 +217,17 @@ pub struct UpdateLeaderboard<'info> {
 }
 ```
 
-**Additionally**, when the handler acts under the authority of a **program-owned
-PDA** — signing with it to move assets or write state the program controls
-(`build_and_invoke_signed` flows) — bind `escrow_auth` to that PDA, so only
-actions *your* program scheduled, not a foreign program's, can drive the handler:
+The `seeds = [ACTION_AUTHORITY_SEED], bump` constraint on `escrow_auth` is the binding. Use a
+dedicated PDA that your program signs for only in its own action-scheduling calls to the magic program.
+Do not reuse a vault or other authority PDA that your program also passes as a signer into other
+programs: the magic program accepts any escrow authority that signed the call, so a program that
+receives that signer through CPI could schedule actions under it.
 
-```rust
-/// CHECK: must be the program PDA this program schedules its actions with.
-#[account(address = vault_authority.key() @ MyError::Unauthorized)]
-pub escrow_auth: UncheckedAccount<'info>,
-```
-
-For user-paid actions `escrow_auth` is the user's wallet, so the signer +
-derivation check is the guarantee and there is no fixed PDA to bind against.
+Only your program can sign for its own PDA on the ER, so this binding, with a PDA kept to that one
+signing path, is what limits which program can schedule into the handler. For user-paid actions
+`escrow_auth` is the user's wallet and there is no fixed PDA to bind against, so a
+foreign program can drive the handler on that user's behalf: keep such handlers to
+effects the user is allowed to cause, scoped to accounts bound to `escrow_auth`.
 
 ### Making the handler callable directly too
 
@@ -182,8 +244,11 @@ internal `fn`.
 #[derive(Accounts)]
 pub struct DoWorkAction<'info> {
     #[account(mut)] pub state: Account<'info, State>,
-    /// CHECK: the PDA this program schedules its actions with.
-    #[account(address = state.vault_authority @ MyError::Unauthorized)]
+    /// CHECK: program that scheduled the action.
+    #[account(address = crate::ID @ MyError::Unauthorized)]
+    pub source_program: UncheckedAccount<'info>,
+    /// CHECK: the dedicated action-authority PDA this program schedules its actions with.
+    #[account(seeds = [ACTION_AUTHORITY_SEED], bump)]
     pub escrow_auth: UncheckedAccount<'info>,
     /// CHECK: only the delegation program can sign for this PDA.
     #[account(
@@ -203,7 +268,10 @@ pub struct DoWorkDirect<'info> {
     pub authority: Signer<'info>,
 }
 
-pub fn do_work_action(ctx: Context<DoWorkAction>) -> Result<()> { work(&mut ctx.accounts.state) }
+pub fn do_work_action(ctx: Context<DoWorkAction>) -> Result<()> {
+    require!(ctx.remaining_accounts.is_empty(), MyError::Unauthorized);
+    work(&mut ctx.accounts.state)
+}
 pub fn do_work_direct(ctx: Context<DoWorkDirect>) -> Result<()> { work(&mut ctx.accounts.state) }
 fn work(state: &mut State) -> Result<()> { /* the real logic, once */ Ok(()) }
 ```
@@ -212,15 +280,18 @@ Each entrypoint carries exactly the authentication it needs, the action path kee
 its hard declarative constraints, and there are no positional/optional-account
 pitfalls.
 
-**Single entrypoint (only if you must).** Declare `escrow_auth`/`escrow` yourself
-as `Option<...>` (the macro then leaves them alone) plus an optional `authority`,
-move the checks into the handler body, and require **exactly one** path —
+**Single entrypoint (only if you must).** Declare `escrow_auth`/`escrow` yourself as
+`Option<...>` (the macro then leaves them alone) plus an optional `authority`. Declare
+`source_program` as a plain `UncheckedAccount`, not `Option`: Anchor reads an optional
+account whose key equals the program ID as `None`, and on the action path
+`source_program` *is* your program ID. Move the checks into the handler body, and
+require **exactly one** path —
 `via_action ^ via_direct`, never `||`. Validate imperatively, not via
 `#[account(signer, address = ...)]` (which would force the action-only path).
 Injected and optional accounts are positional and the delegation program appends
-its accounts last, so keep `escrow_auth`/`escrow` at the end and line the
-scheduled `CallHandler.accounts` up with the optional slots — fiddly and
-version-sensitive, which is why two instructions is the default.
+`source_program`, `escrow_auth`, `escrow` last, so keep those three at the end in
+that order and line the scheduled `CallHandler.accounts` up with the optional slots —
+fiddly and version-sensitive, which is why two instructions is the default.
 
 
 ## Schedule a Commit + Action from the ER
@@ -245,14 +316,19 @@ pub fn commit_and_update_leaderboard(
             is_writable: false,
         },
     ];
+    // The program PDA is the escrow authority, so the handler can tell this program
+    // scheduled the action. The builder copies `is_signer` from the AccountInfo, so mark
+    // the PDA as a signer and sign for it with its seeds below.
+    let mut action_authority = ctx.accounts.action_authority.to_account_info();
+    action_authority.is_signer = true;
     let action = CallHandler {
         destination_program: crate::ID,
         accounts: action_accounts,
         args: action_args,
-        // Signer that pays transaction fees for the action from its escrow PDA
-        escrow_authority: ctx.accounts.payer.to_account_info(),
+        escrow_authority: action_authority,
         compute_units: 200_000,
     };
+    let authority_seeds: &[&[u8]] = &[ACTION_AUTHORITY_SEED, &[ctx.bumps.action_authority]];
 
     MagicIntentBundleBuilder::new(
         ctx.accounts.payer.to_account_info(),
@@ -261,14 +337,16 @@ pub fn commit_and_update_leaderboard(
     )
     .commit(&[ctx.accounts.counter.to_account_info()])
     .add_post_commit_actions([action])
-    .build_and_invoke()?;
+    .build_and_invoke_signed(&[authority_seeds])?;
     Ok(())
 }
 
 #[commit]
 #[derive(Accounts)]
 pub struct CommitAndUpdateLeaderboard<'info> {
-    #[account(mut)]
+    // Only the configured admin may commit the shared counter; otherwise anyone could
+    // spend its sponsored commits. Use `has_one = authority` for per-user accounts.
+    #[account(mut, address = ADMIN @ MyError::Unauthorized)]
     pub payer: Signer<'info>,
 
     #[account(mut, seeds = [COUNTER_SEED], bump)]
@@ -278,6 +356,10 @@ pub struct CommitAndUpdateLeaderboard<'info> {
     #[account(seeds = [LEADERBOARD_SEED], bump)]
     pub leaderboard: UncheckedAccount<'info>,
 
+    /// CHECK: program PDA used as the action's escrow authority; signed with its seeds.
+    #[account(seeds = [ACTION_AUTHORITY_SEED], bump)]
+    pub action_authority: UncheckedAccount<'info>,
+
     /// CHECK: Destination program for the scheduled base-layer action.
     #[account(address = crate::ID)]
     pub program_id: UncheckedAccount<'info>,
@@ -286,6 +368,12 @@ pub struct CommitAndUpdateLeaderboard<'info> {
 
 The destination program must be present in the outer commit context so the ER transaction can supply
 it while scheduling the action, even though it is not one of the target instruction's data accounts.
+
+`ACTION_AUTHORITY_SEED` is any fixed seed of your program (for example `b"action-authority"`). The
+admin restriction on `payer` limits who can spend sponsored commits; it does not authenticate the
+base-layer handler, which anyone can call directly. The PDA escrow authority is what does. If the
+handler spends escrow lamports (for rent), fund `ephemeral_balance_pda_from_payer(action_authority, 255)`
+on base first.
 
 ## Multiple Actions
 
@@ -303,7 +391,8 @@ MagicIntentBundleBuilder::new(
     // ... additional committed accounts
 ])
 .add_post_commit_actions([action_1, action_2, action_3])
-.build_and_invoke()?;
+// `_signed` because the actions use the action-authority PDA as escrow authority.
+.build_and_invoke_signed(&[authority_seeds])?;
 ```
 
 ## Commit-and-Undelegate with Actions
@@ -320,7 +409,22 @@ MagicIntentBundleBuilder::new(
 )
 .commit_and_undelegate(&[ctx.accounts.counter.to_account_info()])
 .add_post_commit_actions([action])
-.build_and_invoke()?;
+.build_and_invoke_signed(&[authority_seeds])?; // action-authority PDA, as above
+```
+
+Post-commit actions run **before** the undelegation in the base-layer transaction (validator
+`v2.1.3` committor task builder), so the account is still owned by the Delegation Program when they
+execute. A payout or other action that needs the account's original owner restored must use
+`add_post_undelegate_actions` on the commit-and-undelegate builder instead (SDK `0.18.2` and
+`0.20.1`), and the product must still verify its base-layer effect independently:
+
+```rust
+// payout_action.escrow_authority is the program's action-authority PDA with
+// is_signer = true, as in "Schedule a Commit + Action"; the payout handler binds
+// escrow_auth to that PDA.
+.commit_and_undelegate(&[ctx.accounts.counter.to_account_info()])
+.add_post_undelegate_actions([payout_action])
+.build_and_invoke_signed(&[authority_seeds])?;
 ```
 
 ## PDA-Signed Actions (escrow authority)
@@ -331,10 +435,14 @@ when the ER-side caller is itself a PDA dispatching base-layer side-effects
 on behalf of users. As with any intent bundle, the **payer** and the
 **committed accounts** are independent — they may be the same PDA (as in
 the example below, where the reward distributor pays for and commits its
-own state) or different accounts entirely.
+own state) or different accounts entirely. The payer PDA and the action's escrow authority
+are separate signers: keep the escrow authority the dedicated action-authority PDA (see
+[Verify the Caller](#verify-the-caller-in-the-action-handler)) and pass both seed groups.
 
 ```rust
 let payer_seeds: &[&[u8]] = &[REWARD_LIST_SEED, distributor_key.as_ref(), &[bump]];
+let authority_seeds: &[&[u8]] = &[ACTION_AUTHORITY_SEED, &[action_authority_bump]];
+// `action` was built with escrow_authority = the action-authority PDA, is_signer = true.
 
 MagicIntentBundleBuilder::new(
     reward_list.to_account_info(),                       // payer (PDA)
@@ -344,7 +452,7 @@ MagicIntentBundleBuilder::new(
 .magic_fee_vault(magic_fee_vault.to_account_info())      // see fees-and-commit-economics.md
 .commit(&[reward_list.to_account_info()])                // committed account(s) — can differ from payer
 .add_post_commit_actions([action])
-.build_and_invoke_signed(&[payer_seeds])?;
+.build_and_invoke_signed(&[payer_seeds, authority_seeds])?;
 ```
 
 ## CallHandler Field Reference
@@ -368,7 +476,11 @@ Without `#[action]`, the SDK cannot dispatch into the instruction from a post-co
 The attribute only makes the instruction dispatchable from a post-commit action;
 it does not restrict who may call it. Require the injected `escrow` account as
 `signer` and pin it to `ephemeral_balance_pda_from_payer(escrow_auth, 255)`, and
-(for handlers that spend a program-owned PDA) bind `escrow_auth` to that PDA.
+for any effect only your program should trigger, bind `escrow_auth` to your
+program PDA. The escrow signer alone proves only that `escrow_auth` authorized some
+action, and it can be forwarded through CPI; a user-paid handler acts with that
+user's authority and no more. Constraining `source_program` to `crate::ID` and
+requiring empty `ctx.remaining_accounts` are defense in depth, not authentication.
 Address/seed/`owner` constraints do not authenticate the caller — anyone can
 supply matching accounts in a direct base-layer transaction. See
 [Verify the caller in the handler](#verify-the-caller-in-the-action-handler).
@@ -389,7 +501,11 @@ literals are the cleaner form: `.add_post_commit_actions([action])`.
 
 If `escrow_authority` is a PDA, the outer call must provide PDA seeds via
 `build_and_invoke_signed(payer_seeds)`. Calling `build_and_invoke()` (without
-`_signed`) will fail signature verification at action execution time.
+`_signed`) fails on the ER when the action is scheduled (`MissingRequiredSignature`), so
+nothing is committed or executed. When the
+PDA is not also the builder's payer, set `is_signer = true` on its `AccountInfo`
+before passing it: the builder copies the flag into the instruction, and the magic
+program rejects an escrow authority that did not sign.
 
 ### Compute units are per-action, not per-bundle
 
@@ -412,6 +528,24 @@ after scheduling it and before scheduling the next one. The validator also rejec
 unless the payer matches that intent's payer, the CPI caller is the action's source program, the
 intent was scheduled with `ScheduleIntentBundle` in the same slot and blockhash, and the action has
 no callback yet (`InvalidAccountData` / `InvalidInstructionData`).
+
+The callback is an ordinary instruction in your program, so authenticate it. The validator executes
+it through the callback executor program (`CALLBACK_PROGRAM_ID`,
+`CaLLback11111111111111111111111111111111111`), which signs as `CALLBACK_SIGNER`: the PDA of
+`[b"callback-executor"]` under `CALLBACK_PROGRAM_ID`, exported as
+`magicblock_magic_program_api::pda::CALLBACK_SIGNER` (crate `magicblock-magic-program-api` `0.10.1`
+and `2.0.0`; `ephemeral_rollups_sdk` `0.18.2` / `0.20.1` do not re-export it). Include
+`CALLBACK_SIGNER` in the callback's account list, and in the receiving instruction require that
+account as a signer **and** pin its address, as eSPL's `ExecuteTransferCallback` does. That is not
+enough on its own: `CALLBACK_SIGNER` is shared by every program's callbacks, and the program receiving
+one can forward the signer into yours through CPI. The validator sends `ExecuteCallback` as a top-level
+instruction that invokes the destination directly, so also require direct dispatch with
+`get_stack_height() == TRANSACTION_LEVEL_STACK_HEIGHT + 1` (both from
+`solana_program::instruction`, `anchor_lang::solana_program::instruction` in Anchor); a forwarded
+call runs at least one level deeper. Then correlate
+the response with a pending operation your program recorded when it scheduled the action (an
+operation ID or receipt PDA carried in the payload and checked against stored state), and reject
+callbacks for unknown or already-settled operations.
 
 ## Failure, Observation, and Recovery
 
@@ -450,7 +584,16 @@ easier to observe and recover when modeled as separate operations.
 - Use Magic Actions for commit-linked base-layer follow-ups whose delivery is observed and reconciled
 - Keep `escrow_authority` consistent — user wallet for user-paid, PDA for program-paid
 - Pair `add_post_commit_actions` with `commit_and_undelegate` when the
-  follow-up should run as part of the release path
+  follow-up should run as part of the release path; post-commit actions still run
+  before the undelegation, so use `add_post_undelegate_actions` when the action
+  needs the account's original owner restored, and verify its effect independently
+- On every `#[action]` context, declare `source_program` before the injected
+  `escrow_auth`/`escrow` (or every name binds one slot off), require the `escrow`
+  signer, and bind `escrow_auth` to your program PDA for effects only your program
+  should trigger
+- Require the `CALLBACK_SIGNER` signer, direct dispatch
+  (`get_stack_height() == TRANSACTION_LEVEL_STACK_HEIGHT + 1`), and a matching pending operation in
+  every action-callback instruction
 - Set realistic `compute_units` — match the action's actual work
 - Observe the base-layer effect before marking the product operation settled
 - Give economic actions a durable idempotency key and reconciliation path
@@ -463,3 +606,4 @@ easier to observe and recover when modeled as separate operations.
   they describe different transactions
 - Calling `build_and_invoke()` when the escrow authority is a PDA
 - Authenticating an `#[action]` handler with only seed/`owner`/`address = crate::ID` constraints instead of the injected `escrow` signer — the instruction is directly callable on the base layer and can be driven by anyone
+- Treating the `escrow` signer, `source_program`, or an exact account count as proof that your program scheduled the action — any ER program can schedule a user-paid action, and the `escrow` signer can be forwarded through CPI; only an `escrow_auth` bound to your program PDA proves your program scheduled it

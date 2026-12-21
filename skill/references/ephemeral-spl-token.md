@@ -35,9 +35,9 @@ Program ID (all clusters): `SPLxh1LVZzEkX99H6rqYizhytLWPZVV296zyYDPagv2`
 
 ## Deployment status
 
-Verified **2026-11-13** by dumping the deployed program on each cluster and matching its executable
-hash (`solana-verify get-executable-hash`) to the upstream `Propose Program Upgrade` workflow runs.
-Devnet and mainnet use the same program ID but currently run different commits. Before you promise
+Verified by dumping the deployed program on each cluster and matching its executable hash
+(`solana-verify get-executable-hash`) to the upstream `Propose Program Upgrade` workflow runs.
+Devnet and mainnet use the same program ID and both run `41476b7`. Before you promise
 that a feature works on a cluster, re-check with
 `solana program show SPLxh1LVZzEkX99H6rqYizhytLWPZVV296zyYDPagv2 -u devnet` (and `-u mainnet-beta`)
 and compare the last deploy slot with the merge dates below.
@@ -45,7 +45,7 @@ and compare the last deploy slot with the merge dates below.
 | Cluster | Last deploy | Program source it matches |
 |---|---|---|
 | Devnet | slot `519326342`, 2026-11-06 | `main` at `41476b7` (everything through #161) |
-| Mainnet | slot `464589528`, 2026-11-02 | `d3474dc` (through #157; lacks #158 and #161). An upgrade to `41476b7` was proposed on 2026-11-10 but had not executed on 2026-11-13 |
+| Mainnet | slot `471767058`, 2026-11-20 | `main` at `41476b7` (everything through #161) |
 
 Neither build enables the `logging` feature, so neither emits `Instruction: …` logs. Both deployed
 binaries are newer than the `v0.1.0` release tags (`5051c28`).
@@ -60,15 +60,18 @@ binaries are newer than the `v0.1.0` release tags (`5051c28`).
 | `ExecuteScheduledPrivateTransfer` (ix `30`) checks that its accounts and data match the instruction stored in its Hydra crank (#150) | ✅ | ✅ |
 | Gasless withdrawal with the fee taken from the ER balance, ix `37` (#147) | ✅ | ✅ |
 | Recipient ATA created only by the sponsored private base→base route (#157) | ✅ | ✅ |
-| Refund for failed deliveries of transfers queued without a receipt permission (#158) | ✅ | ❌ |
-| Sponsored setup fees raised to the delegation session fee, 3,000,000 lamports (#161) | ✅ | ❌ (still 500,000 / 300,000) |
+| Refund for failed deliveries of transfers queued without a receipt permission (#158) | ✅ | ✅ |
+| Sponsored setup fees raised to the delegation session fee, 3,000,000 lamports (#161) | ✅ | ✅ |
+| Delivery callbacks on validators that do not hold the mint's global vault (#171, merged 2026-11-27); see [Queued Private Settlement](#queued-private-settlement) | ❌ | ❌ |
 
 Hosted API features (`payments.magicblock.app`, one deployment that serves every cluster through
 `cluster`): gasless deposits and withdrawals (#140), eATA `delegation` in balance responses (#135),
 wallet-bound auth tokens (#127), x402/MPP merchant checkouts (#143), the 31-day `maxDelayMs` cap
 (#148), and `feeBalance: "ephemeral"` withdrawals (#147) are live. The API's `fees.lamports` field
-still reported the pre-#161 setup fees on 2026-11-13, so on devnet it under-reports what the program
-charges; read the program constants (`e-token-api/src/consts.rs`) for the cluster's deployed commit.
+reports the post-#161 setup fees (`SPONSORED_SHUTTLE_SETUP_LAMPORTS = 3_000_000n` in
+`api/src/lib/solana.ts`). If it disagrees with the program, trust the program constants for the
+cluster's deployed commit (`e-token-api/src/consts.rs` at `41476b7`; `interface/src/consts.rs` on
+`main` since #169).
 See [private-payments.md](private-payments.md).
 
 ## Contents
@@ -152,6 +155,9 @@ import {
   undelegateIx,
   withdrawSpl,
   deriveRentPda,
+  deriveEphemeralAta,
+  deriveVault,
+  EPHEMERAL_SPL_TOKEN_PROGRAM_ID,
   GetCommitmentSignature,
 } from "@magicblock-labs/ephemeral-rollups-sdk";
 import { getAccount, getAssociatedTokenAddressSync } from "@solana/spl-token";
@@ -228,7 +234,7 @@ const ixs = await delegateSpl(owner.publicKey, mint, 50n, {
   ...delegateOpts,
   initVaultIfMissing: true,
 });
-await provider.sendAndConfirm(new Transaction().add(...ixs), [owner, admin], {
+await baseProvider.sendAndConfirm(new Transaction().add(...ixs), [owner, admin], {
   commitment: "confirmed",
 });
 ```
@@ -288,36 +294,58 @@ Use the legacy path when the application explicitly needs the direct eATA lifecy
 
 ```typescript
 // 1. Undelegate on the ER — ONE owner per transaction (combined undelegates
-//    in a single tx are flaky).
-const commits: string[] = [];
+//    in a single tx are flaky). Keep the ER signatures: settlement is checked from them.
+const erSignatures: string[] = [];
 for (const owner of owners) {
-  const sgn = await erProvider.sendAndConfirm(
-    new Transaction().add(undelegateIx(owner.publicKey, mint)),
-    [owner],
-    {
-      commitment: "confirmed",
-    },
+  erSignatures.push(
+    await erProvider.sendAndConfirm(
+      new Transaction().add(undelegateIx(owner.publicKey, mint)),
+      [owner],
+      { commitment: "confirmed" },
+    ),
   );
-  // This reads the ER transaction/logs and extracts the base signature; it
-  // does not confirm that base transaction. Validator 2.x (every public ER) replaces
-  // that log with an outbox address: SDK 0.18.x reads both, 0.17.x throws on
-  // 2.x and 0.20.x throws on 1.x. Only this helper breaks; the undelegation
-  // still lands, and polling the eATA owner on base still works.
-  commits.push(await GetCommitmentSignature(sgn, erConnection));
 }
 
-// 2. Wait for ALL commits to land on base before any withdraw. Withdraw needs
-//    each eATA to be owned by the program again on base; racing a pending
-//    commit fails with InvalidAccountOwner.
-await Promise.all(commits.map((c) => baseConnection.confirmTransaction(c, "confirmed")));
+// 2. Check every settlement before any withdraw. Withdraw needs each eATA to be owned
+//    by the eSPL program again on base; racing a pending commit fails with InvalidAccountOwner.
+//    confirmTransaction resolves (does not throw) when the transaction failed, so check value.err.
+let settledSlot = 0;
+for (const erSignature of erSignatures) {
+  // SDK 0.18.x: GetCommitmentSignature extracts the base signature from the ER logs
+  // (validator 2.x outbox format included). On 0.20.x, whose GetCommitmentSignature
+  // ignores receipt errors, replace the rest of this loop body with this, keeping the
+  // outer settledSlot:
+  //   const receipts = await waitForSettlement(erSignature, erConnection);
+  //   if (receipts.length === 0) throw new Error("No settlement receipt");
+  //   for (const receipt of receipts) {
+  //     if (receipt.result.errorMessage !== null || receipt.signatures.length === 0) {
+  //       throw new Error(`Settlement failed: ${receipt.result.errorMessage ?? "no base signature"}`);
+  //     }
+  //     for (const signature of receipt.signatures) {
+  //       const { context, value } = await baseConnection.confirmTransaction(signature, "confirmed");
+  //       if (value.err) throw new Error(`Base commit failed: ${JSON.stringify(value.err)}`);
+  //       settledSlot = Math.max(settledSlot, context.slot);
+  //     }
+  //   }
+  const baseSignature = await GetCommitmentSignature(erSignature, erConnection);
+  const { context, value } = await baseConnection.confirmTransaction(baseSignature, "confirmed");
+  if (value.err) throw new Error(`Base commit failed: ${JSON.stringify(value.err)}`);
+  settledSlot = Math.max(settledSlot, context.slot);
+}
 
-// 3. Withdraw on base layer back to the owner's real ATA.
-const withdrawIxs = await withdrawSpl(owner.publicKey, mint, amount, {
-  idempotent: false,
-});
-await provider.sendAndConfirm(new Transaction().add(...withdrawIxs), [owner], {
-  commitment: "confirmed",
-});
+// 3. Withdraw on base layer back to each owner's real ATA, only once that owner's
+//    eATA is owned by the eSPL program again. Ownership can flip in a later settlement
+//    transaction, so poll with a deadline (waitForBaseOwner in typescript-setup.md).
+for (const owner of owners) {
+  const [eata] = deriveEphemeralAta(owner.publicKey, mint);
+  await waitForBaseOwner(eata, EPHEMERAL_SPL_TOKEN_PROGRAM_ID, settledSlot);
+  const withdrawIxs = await withdrawSpl(owner.publicKey, mint, amount, {
+    idempotent: false,
+  });
+  await baseProvider.sendAndConfirm(new Transaction().add(...withdrawIxs), [owner], {
+    commitment: "confirmed",
+  });
+}
 ```
 
 ### Builder Selection: `idempotent` Flag
@@ -408,7 +436,8 @@ const tx = await program.methods
 tx.recentBlockhash = (await erConnection.getLatestBlockhash()).blockhash;
 tx.sign(sender);
 const sgn = await erConnection.sendRawTransaction(tx.serialize());
-await erConnection.confirmTransaction(sgn, "confirmed");
+const { value } = await erConnection.confirmTransaction(sgn, "confirmed");
+if (value.err) throw new Error(`ER transfer failed: ${JSON.stringify(value.err)}`);
 ```
 
 Both `from` and `to` must already be delegated (via `delegateSpl`) before this
@@ -462,7 +491,7 @@ with its group/client reference and reconcile the total amount.
 receipt (#129). Pass both accounts or neither, because a partial pair fails early. Only the Payments
 API and TS SDK ≥ 0.18.0 add the pair: `depositAndQueueTransferIx` builds 14 accounts from 0.18.0
 (#307, released in 0.18.0 and 0.20.0) and the 12-account shape without it on 0.17.x. On a program
-without #158 (mainnet on 2026-11-19), a failed delivery of a transfer queued without the pair cannot
+without #158 (mainnet before its 2026-11-20 upgrade), a failed delivery of a transfer queued without the pair cannot
 refund: its callback still marks the missing permission writable, the ER rejects it
 (`InvalidWritableAccount`), and the refund is rolled back. With the pair, the mainnet binary's refund
 tests pass. #158 records `QUEUED_TRANSFER_FLAG_NO_RECEIPT_PERMISSION` on such transfers and gives them
@@ -471,14 +500,27 @@ transfers with TS SDK 0.18.x (0.20.x only against validator 2.0, because its `Ge
 recipient has a base token account does not make the 0.17.x path safe: the recipient can close or freeze that account after the transfer is
 queued, and the failed delivery's refund is still rolled back.
 
+**Known issue until #171 is deployed.** The deployed build (`41476b7`) lists the mint's global vault
+token account and the sender's ATA as writable in the delivery callback. Only the validator that holds
+the global vault's eATA can write the vault account, so on any other ER the callback is rejected: a
+failed delivery is not refunded (the funds strand), and the group receipt stays open even after a
+successful payout. Upstream's test names a TEE queue on mainnet as this case. #171 (`be53b7b`, merged
+2026-11-27) fixes it but is not deployed. Until it is, refunds work only on the validator that holds
+the mint's global vault: check router `getDelegationStatus` on the vault's eATA
+(Rust: `let (vault, _) = GlobalVault::find_pda(&mint); let (vault_eata, _) = EphemeralAta::find_pda(&vault, &mint);`
+TS SDK: `const [vault] = deriveVault(mint); const [vaultEata] = deriveEphemeralAta(vault, mint);`). Private
+transfers must stay on the TEE validator: if the
+vault is elsewhere, hold the transfer until #171 is deployed or accept that a failed delivery can
+strand funds, and never route it to a public validator. Confirm the deployed build (see [Deployment status](#deployment-status)) before you rely on refunds.
+
 Who creates the recipient's base token account (#157):
 
 - Only the sponsored private base→base route does. The queue sets the create-ATA flag on the one split
   it delivers first, and only when the rent PDA signs, as an optional 15th account. Create-ATA flag
   bits in caller instruction data are stripped.
 - A direct ephemeral→base `DepositAndQueueTransfer` never creates it. A split addressed to an owner
-  without one fails delivery and is refunded to the sender's existing base token account (subject to
-  #158 above). Refunds never create the sender's token account either.
+  without one fails delivery and gets a refund attempt to the sender's existing base token account (subject to
+  #158 and the #171 known issue above; the refund can fail permanently with `RefundPermanentlyFailed`). Refunds never create the sender's token account either.
 - With a stealth pool that uses `splitAcrossKeys`, splits routed to keys after the first need an
   existing token account.
 
@@ -494,8 +536,8 @@ delegated eATA without the recipient ever appearing on base in cleartext.
   setup, deposit, and delegate, with the destination owner and ATA carried only as encrypted
   post-delegation actions (80-byte ciphertexts each). On the ER, the first action runs ix `35`, and
   the second undelegates and closes the shuttle. On top of the sponsored-shuttle setup fee
-  (`SPONSORED_SHUTTLE_DELEGATION_SETUP_LAMPORTS`: 3,000,000 lamports since #161 on devnet, 500,000
-  on mainnet until it upgrades), it charges an extra flat 1,539,280 lamports for the ER-side Magic
+  (`SPONSORED_SHUTTLE_DELEGATION_SETUP_LAMPORTS`: 3,000,000 lamports since #161, deployed on both
+  clusters), it charges an extra flat 1,539,280 lamports for the ER-side Magic
   ATA creation and merge (0 when the program is built with `no-fees`).
 - **ix `35` `MergeShuttleIntoMagicAta`** (ER only): fired as ix `34`'s decrypted action, never called
   directly. It idempotently creates the destination Magic ATA, then moves the whole shuttle wallet
@@ -521,10 +563,23 @@ only through `withdrawSpl(..., { magicAtaSource: true })`.
 ### Rust CPI via `ephemeral-spl-api`
 
 Depend on the upstream API crate — `ephemeral-spl-api`, in the `e-token-api/`
-directory of the program repo. It is not on crates.io, so use a git dependency pinned to a tag
-(`tag = "ephemeral-spl-api@v0.1.0"`, released 2026-10-20) or to a rev. The `v0.1.0` tag matches the
-deployed layouts for ix `0`–`36` but predates ix `37` (#147); pin a rev at or after `d3474dc` if you
-need it. The on-chain program is Pinocchio-based, but the API crate is framework-agnostic.
+directory of the program repo. It is not on crates.io, so use a git dependency pinned to an exact
+rev, preferably the deployed build so CPI layouts match the program:
+`rev = "41476b7"` (see [Deployment status](#deployment-status)). The `v0.1.0` tag
+(`ephemeral-spl-api@v0.1.0`) predates ix `37` (#147). Do not use an open-ended "at or after" pin:
+`main` has since renamed the crate and its variants. The names below are those of revs before
+`580fe65`, including `41476b7`. On `main`:
+
+- #169 (`580fe65`) moved the crate to `interface/` as `ephemeral-spl-interface`
+  (`ephemeral_spl_interface::…`) and renamed the `instructions` module to `args`.
+- #120 (`77a00b2`) renamed long variants, e.g. ix `11` `InitializeShuttle`, `13` `DelegateShuttle`,
+  `14` `AsyncShuttleClose`, `15` `SweepShuttleBalance`, `20` `AsyncLamportsTransfer`, `24`
+  `AsyncShuttleTransfer`, `25` `AsyncQueuedPrivateTransfer`, `26` `AsyncShuttleWithdraw`, `28`
+  `AsyncTransferQueueRefill`, `34` `AsyncDirectPrivateTransfer`, `35` `SweepShuttleBalanceToMagicAta`,
+  `37` `AsyncShuttleWithdrawWithFee`, and their args structs (e.g. `AsyncDirectPrivateTransferArgs`,
+  `AsyncLamportsTransferArgs`). #117 removed ix `31`.
+
+The on-chain program is Pinocchio-based, but the API crate is framework-agnostic.
 Use its exports instead of copying bytes:
 
 - Program ID: `ephemeral_spl_api::ID`; delegation program:
@@ -573,7 +628,8 @@ undelegations omit it.
 
 The program exposes a much larger surface (shuttle flows, transfer queues,
 sponsored lamports transfers, stealth pools, scheduled private transfers) —
-consult the upstream repo's README and `e-token/tests/` for those. Never call
+consult the upstream repo's README and `e-token/tests/` at the pinned rev (`program/tests/` on
+`main`) for those. Never call
 the internal automation discriminators (196+, e.g. `UndelegationCallback`)
 from an app program; they are callbacks fired by the delegation/magic programs.
 
@@ -598,8 +654,9 @@ The SDK also exposes Model B client-side, mirroring the raw instructions
 
 ## Public Instruction Groups
 
-The checked-in IDL or an old copied discriminator list can lag the program. Use the current
-`ephemeral-spl-api::instruction::ESplInstruction` enum and current tests. The present public surface is
+The checked-in IDL or an old copied discriminator list can lag the program. Use the
+`ESplInstruction` enum and tests at the rev you pin (`ephemeral_spl_api` at `41476b7`;
+`ephemeral_spl_interface` on `main`, with the #120 names). The present public surface is
 grouped as follows (discriminator `18` is unused; `196` and `201+` are internal callbacks/actions;
 the public range ends at `37`). Every public instruction is deployed on devnet and mainnet. See
 [Deployment status](#deployment-status).
@@ -651,7 +708,7 @@ same balance, and do not promise direct native delivery without checking route e
 | Shuttle delegated but merge/cleanup incomplete | Router status plus shuttle metadata/eATA/wallet ATA | Use the current SDK/API shuttle merge or undelegate-and-close path; never guess seeds/account order |
 | Shuttle already undelegated but funds/accounts remain | Base ownership plus nonzero shuttle eATA or wallet ATA | Public instruction `32` permissionlessly settles both balances to an owner-controlled token account and closes the shuttle accounts |
 | Queue item scheduled but destination not credited | Missing payout callback/destination delta; queue item may already be gone | Follow group/client reference, callback logs, and automatic refund path; escalate after retry exhaustion |
-| Ephemeral→base split to a recipient with no base token account | Delivery failed; refund expected at the sender's base token account | Refunded automatically on a program with #158. Without #158 and without the receipt permission pair, the refund callback is rolled back (`InvalidWritableAccount`); escalate with the group reference |
+| Ephemeral→base split to a recipient with no base token account | Delivery failed; refund expected at the sender's base token account | On a program with #158 a refund is attempted automatically, but it is not guaranteed: it can fail permanently after its retries (`RefundPermanentlyFailed`), and until #171 is deployed it only works when the queue's validator holds the mint's global vault (see the known issue in [Queued Private Settlement](#queued-private-settlement)). Confirm the sender's balance, and escalate with the group reference if it did not arrive. Without #158 and without the receipt permission pair, the refund callback is rolled back (`InvalidWritableAccount`); escalate with the group reference |
 | Scheduled private-swap stash times out | Stash/stash ATA still funded; timeout callback result | Current instruction `30` refunds stash ATA balance to the user's ATA after timeout; reconcile cleanup via `31` |
 | Sponsored lamports transfer stranded (post-delegation actions failed, PDA rescue-undelegated with the principal inside) | Lamports PDA `[b"lamports", payer, destination, salt]` is program-owned on base and holds more than rent | Permissionless ix `33` `CloseLamportsPda` (base only, data = `salt`) refunds the excess to the payer, returns rent to the rent PDA, and closes the PDA. A still-delegated PDA is rejected |
 | Balance sits in a Magic ATA, not an eATA | `isMagicAtaTokenAccount` is true on the ER account | Withdraw with `withdrawSpl(..., { magicAtaSource: true })` (shuttle builder), not the legacy eATA path |
@@ -684,8 +741,9 @@ receipts close after all callbacks, so they are execution coordination—not dur
 - **Wait for every undelegation commit before withdrawing** — withdraw runs on
   base and requires the eATA to be program-owned again; racing a pending
   commit fails with `InvalidAccountOwner`. Use `GetCommitmentSignature` (TS SDK
-  0.18.x, which reads both validator lines) on the ER signature, then confirm
-  that signature on the base connection.
+  0.18.x, which reads both validator lines) on the ER signature and confirm that
+  signature on the base connection, or on 0.20.x check every `waitForSettlement`
+  receipt; then poll until the eATA's base owner is the eSPL program.
 - **Blockhash must come from the connection you send to** — ER transactions
   need `erConnection.getLatestBlockhash()`; mixing endpoints produces
   blockhash-not-found or stale-state errors.
@@ -708,8 +766,9 @@ receipts close after all callbacks, so they are execution coordination—not dur
   balances right after sending; observe all split callbacks/destination credits or refund state.
 - **Queue removal is not payout completion** — a ready item is popped when its action is scheduled.
   Reconcile with receipts, destination state, callbacks, and refunds.
-- **Ephemeral→base recipients need a base token account** — the direct route never creates one. On a
-  cluster without #158, build queued ephemeral→base transfers with TS SDK 0.18.x (0.20.x only on validator 2.0) or the Payments API
+- **Ephemeral→base recipients need a base token account** — the direct route never creates one. Until
+  #171 is deployed, failed deliveries are refunded only on the validator that holds the mint's global
+  vault; private transfers still stay on the TEE validator (see the known issue above). On a program without #158, build queued ephemeral→base transfers with TS SDK 0.18.x (0.20.x only on validator 2.0) or the Payments API
   (both add the receipt permission pair); a pre-check of the recipient's account is not a substitute, because it can be closed or frozen before delivery.
 - **Do not mix models** — an app program in Model A should never derive eATA or
   vault PDAs; a Model B contract must not assume canonical-ATA balances exist

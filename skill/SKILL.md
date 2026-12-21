@@ -50,6 +50,10 @@ its commit and actions atomically. If any BaseAction fails, the committor remove
 that affected `TransactionStrategy` before retrying its remaining commit strategy; actions in other
 transaction/finalize strategies are outside that removal scope. Observe and reconcile every originally
 scheduled action: scheduling or eventual commit success alone does not prove that any of them ran.
+Action handlers receive `[your accounts.., source_program, escrow_auth, escrow]`; `#[action]` injects
+only the escrow pair, so declare `source_program` or every name binds one slot off. Only an
+`escrow_auth` bound to your program PDA proves your program scheduled the action (see
+[magic-actions.md](references/magic-actions.md)).
 
 **Commit fees and limits** span the Delegation Program and validator. Without the fee-vault path,
 a plain commit fails with `0xA0000000` once the account's commit nonce reaches 10, so commit 11
@@ -120,7 +124,11 @@ Use Anchor with `ephemeral-rollups-sdk`; native and Pinocchio are also supported
   SDK 0.17+ re-exports VRF behind that feature, so new Anchor code does not need a direct
   `ephemeral-vrf-sdk` dependency. In 0.17, `create_request_randomness_ix` is the scoped request
   (0.16 called it `create_request_scoped_randomness_ix`); 0.18 deprecates it in favour of
-  `create_request_randomness_ix_const`. On 0.20.0, `#[vrf]` does not compile; 0.20.1 fixes it. See
+  `create_request_randomness_ix_const`. Use at least `0.18.2` (0.18 line) or `0.20.1` (0.20 line):
+  on `0.18.0`, `0.18.1`, and `0.20.0` the callback identity check can exceed the callback compute
+  budget, so paid requests fail, and `0.20.0` does not compile `#[vrf]`. Pinocchio programs need
+  `0.18.3` / `0.20.2`, where `RequestRandomnessCpi::invoke_signed` rejects any `vrf_program` other
+  than `VRF_PROGRAM_ID`; on older versions check it yourself. Either way, allowlist the oracle queue. See
   [vrf.md](references/vrf.md).
 
 **Non-Anchor programs:** use the

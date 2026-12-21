@@ -13,7 +13,8 @@ task is an explicit migration; see [resources.md](resources.md#sdk-lines).
 {
   "dependencies": {
     "@coral-xyz/anchor": "0.32.1",
-    "@magicblock-labs/ephemeral-rollups-sdk": "0.18.2"
+    "@magicblock-labs/ephemeral-rollups-sdk": "0.18.2",
+    "@solana/web3.js": "^1.99.0"
   }
 }
 ```
@@ -41,23 +42,83 @@ already on `@solana/kit`, and avoid those three paths until a release includes t
 ## Imports
 
 ```typescript
+import { AnchorProvider, Program, Wallet } from "@coral-xyz/anchor";
+import {
+  Connection,
+  PublicKey,
+  SolanaJSONRPCError,
+  SolanaJSONRPCErrorCode,
+  Transaction,
+} from "@solana/web3.js";
 import {
   DELEGATION_PROGRAM_ID,
   GetCommitmentSignature,
 } from "@magicblock-labs/ephemeral-rollups-sdk";
+// SDK 0.20.x only; 0.18.x does not export it, so add this line only on 0.20.x:
+// import { waitForSettlement } from "@magicblock-labs/ephemeral-rollups-sdk";
 ```
 
 ## Dual Connections
 
 ```typescript
-// Base layer connection (Solana devnet/mainnet)
-const baseConnection = new Connection(
-  process.env.SOLANA_RPC_ENDPOINT || "https://rpc.magicblock.app/devnet"
+// One network setting drives the base RPC and the router, so they can never disagree.
+// No default: a silent devnet fallback would pair mainnet code with devnet endpoints.
+const NETWORK = process.env.SOLANA_NETWORK;
+if (NETWORK !== "devnet" && NETWORK !== "mainnet") {
+  throw new Error('Set SOLANA_NETWORK to "devnet" or "mainnet"');
+}
+const baseRpcEndpoint = process.env.SOLANA_RPC_ENDPOINT;
+if (!baseRpcEndpoint) throw new Error(`Set SOLANA_RPC_ENDPOINT to a ${NETWORK} RPC URL`);
+const baseConnection = new Connection(baseRpcEndpoint);
+
+// Prove the RPC is on the network the router lookups use.
+const GENESIS_HASH = {
+  devnet: "EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG",
+  mainnet: "5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d",
+} as const;
+if ((await baseConnection.getGenesisHash()) !== GENESIS_HASH[NETWORK]) {
+  throw new Error(`SOLANA_RPC_ENDPOINT is not a ${NETWORK} RPC`);
+}
+
+// Build the base provider from the verified connection, never from separate config.
+const wallet = new Wallet(keypair); // your payer Keypair
+const baseProvider = new AnchorProvider(baseConnection, wallet, { commitment: "confirmed" });
+const program = new Program<MyProgram>(idl, baseProvider); // your program's IDL and type
+
+// The PDA must use the same seeds as the program's delegate context
+// (delegation.md: [b"seed", uid, payer]).
+const uid = "my-account";
+const [pda] = PublicKey.findProgramAddressSync(
+  [Buffer.from("seed"), Buffer.from(uid), wallet.publicKey.toBuffer()],
+  program.programId,
 );
 
-// Ephemeral rollup connection. Set this from router getDelegationStatus result.fqdn.
-const erEndpoint = process.env.EPHEMERAL_PROVIDER_ENDPOINT || "https://devnet-as.magicblock.app/";
-const erConnection = new Connection(erEndpoint);
+// Router per network. getDelegationStatus is defined in "Check Delegation Status" below.
+const ROUTER_ENDPOINTS = {
+  devnet: "https://devnet-router.magicblock.app/",
+  mainnet: "https://router.magicblock.app/",
+} as const;
+
+// Ephemeral rollup connection: the ER that holds this account, from the router's
+// getDelegationStatus result.fqdn on the same network. No env or hard-coded fallback.
+// The router has no ER for an account until it is delegated, so call this after the
+// delegate transaction confirms; it polls briefly while the delegation propagates.
+async function erConnectionFor(
+  account: PublicKey,
+  network: keyof typeof ROUTER_ENDPOINTS,
+  timeoutMs = 30_000,
+): Promise<Connection> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const { fqdn } = await getDelegationStatus(account, network);
+    if (fqdn) return new Connection(fqdn);
+    await new Promise((resolve) => setTimeout(resolve, 1_000));
+  }
+  throw new Error("No ER endpoint: the router reports no ER for this account");
+}
+
+// Not at startup: a fresh account has no ER until its delegate transaction confirms.
+// The Delegate section below calls this right after delegation.
 ```
 
 ## Transaction Flow Summary
@@ -84,10 +145,16 @@ type DelegationStatus = {
   };
 };
 
-async function getDelegationStatus(account: PublicKey): Promise<DelegationStatus> {
-  const routerEndpoint = process.env.ROUTER_ENDPOINT || "https://devnet-router.magicblock.app/";
+// Pass the network explicitly so mainnet code never queries the devnet router.
+// ROUTER_ENDPOINTS is declared with the connections above.
+async function getDelegationStatus(
+  account: PublicKey,
+  network: keyof typeof ROUTER_ENDPOINTS,
+): Promise<DelegationStatus> {
+  const routerEndpoint = ROUTER_ENDPOINTS[network];
   const response = await fetch(routerEndpoint, {
     method: "POST",
+    signal: AbortSignal.timeout(10_000),
     headers: { "content-type": "application/json" },
     body: JSON.stringify({
       jsonrpc: "2.0",
@@ -105,7 +172,7 @@ function baseOwnerShowsDelegated(accountOwner: PublicKey): boolean {
   return accountOwner.equals(DELEGATION_PROGRAM_ID);
 }
 
-const delegationStatus = await getDelegationStatus(pda);
+const delegationStatus = await getDelegationStatus(pda, NETWORK);
 const baseAccountInfo = await baseConnection.getAccountInfo(pda);
 const baseOwnerIsDelegationProgram = baseAccountInfo
   ? baseOwnerShowsDelegated(baseAccountInfo.owner)
@@ -131,7 +198,14 @@ async function buildDelegateTx(payer: PublicKey, uid: string): Promise<Transacti
 }
 
 // Send to BASE LAYER
-const txHash = await baseProvider.sendAndConfirm(tx, [], {
+const delegateTx = await buildDelegateTx(baseProvider.wallet.publicKey, uid);
+const delegateSig = await baseProvider.sendAndConfirm(delegateTx, [], {
+  commitment: "confirmed",
+});
+
+// Only now does the router know which ER holds the account.
+const erConnection = await erConnectionFor(pda, NETWORK);
+const erProvider = new AnchorProvider(erConnection, baseProvider.wallet, {
   commitment: "confirmed",
 });
 ```
@@ -139,17 +213,17 @@ const txHash = await baseProvider.sendAndConfirm(tx, [], {
 ## Execute on Delegated Account (Ephemeral Rollup)
 
 ```typescript
-let tx = await program.methods
+let executeTx = await program.methods
   .myInstruction()
-  .accounts({ myAccount: pda })
+  .accountsPartial({ myAccount: pda })
   .transaction();
 
 // Use the ephemeral rollup connection.
-tx.feePayer = erProvider.wallet.publicKey;
-tx.recentBlockhash = (await erConnection.getLatestBlockhash()).blockhash;
-tx = await erProvider.wallet.signTransaction(tx);
+executeTx.feePayer = erProvider.wallet.publicKey;
+executeTx.recentBlockhash = (await erConnection.getLatestBlockhash()).blockhash;
+executeTx = await erProvider.wallet.signTransaction(executeTx);
 
-const txHash = await erProvider.sendAndConfirm(tx, []);
+const executeSig = await erProvider.sendAndConfirm(executeTx, []);
 ```
 
 These examples preserve preflight. On the ER, preflight is not a simulation: the transaction
@@ -163,7 +237,9 @@ status and logs.
 async function buildUndelegateTx(payer: PublicKey, pda: PublicKey): Promise<Transaction> {
   const instruction = await program.methods
     .undelegate()
-    .accounts({
+    // accountsPartial: the typed .accounts() rejects fixed-address accounts such as
+    // magicProgram and magicContext, which Anchor resolves on its own.
+    .accountsPartial({
       payer,
       myAccount: pda,
       magicProgram: new PublicKey("Magic11111111111111111111111111111111111111"),
@@ -177,12 +253,77 @@ async function buildUndelegateTx(payer: PublicKey, pda: PublicKey): Promise<Tran
 }
 
 // Send to EPHEMERAL ROLLUP
-const txHash = await erProvider.sendAndConfirm(tx, []);
+const undelegateTx = await buildUndelegateTx(erProvider.wallet.publicKey, pda);
+const undelegateSig = await erProvider.sendAndConfirm(undelegateTx, []);
 
-// Extract the base signature from the ER transaction/logs. This does not
-// confirm the base transaction.
-const commitTxHash = await GetCommitmentSignature(txHash, erConnection);
-await baseConnection.confirmTransaction(commitTxHash, "confirmed");
+// SDK 0.18.x: extract the base signature from the ER transaction/logs. This returns
+// only the first receipt signature and does not confirm the base transaction.
+// On 0.20.x use the waitForSettlement block below instead of these lines.
+const commitTxHash = await GetCommitmentSignature(undelegateSig, erConnection);
+// confirmTransaction resolves, not throws, when the transaction failed.
+const { context, value } = await baseConnection.confirmTransaction(commitTxHash, "confirmed");
+if (value.err) throw new Error(`Base settlement failed: ${JSON.stringify(value.err)}`);
+const settledSlot = context.slot;
+
+// Undelegation is done only when the base account is owned by your program again.
+// Until then, do not treat funds or state as released. Ownership can flip in a later
+// settlement transaction, so poll with a deadline instead of reading once. Reads must be
+// at or after the settlement slot: a lagging RPC node can still return the owner the
+// account had before it was delegated, which is the same program.
+await waitForBaseOwner(pda, program.programId, settledSlot);
+
+async function waitForBaseOwner(
+  account: PublicKey,
+  expectedOwner: PublicKey,
+  minContextSlot: number,
+  timeoutMs = 60_000,
+): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    // Bound each RPC call too, so a stalled request cannot outlive the deadline.
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      // getAccountInfoAndContext keeps the typed RPC error; getAccountInfo rewraps it as a plain Error.
+      const { value: info } = await Promise.race([
+        baseConnection.getAccountInfoAndContext(account, { commitment: "confirmed", minContextSlot }),
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(() => reject(new Error("RPC timeout")), Math.max(deadline - Date.now(), 0));
+        }),
+      ]).finally(() => clearTimeout(timer));
+      if (info?.owner.equals(expectedOwner)) return;
+    } catch (error) {
+      // A node that has not reached minContextSlot yet is behind, not wrong: retry it.
+      const behind =
+        error instanceof SolanaJSONRPCError &&
+        error.code === SolanaJSONRPCErrorCode.JSON_RPC_SERVER_ERROR_MIN_CONTEXT_SLOT_NOT_REACHED;
+      if (!behind) throw error;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 2_000));
+  }
+  throw new Error(`${account.toBase58()} is not yet owned by ${expectedOwner.toBase58()} on base`);
+}
+```
+
+On `0.20.x`, use `waitForSettlement(undelegateSig, erConnection)` instead, which returns one
+`SettlementReceipt` per intent the ER transaction scheduled, and check every receipt before the
+owner check above. Do not use the `0.20.x` `GetCommitmentSignature` for this: it returns the first
+receipt's first signature without checking `result.errorMessage`.
+
+```typescript
+const receipts = await waitForSettlement(undelegateSig, erConnection);
+if (receipts.length === 0) throw new Error("No settlement receipt for the undelegate transaction");
+let settledSlot = 0;
+for (const receipt of receipts) {
+  if (receipt.result.errorMessage !== null || receipt.signatures.length === 0) {
+    throw new Error(`Settlement failed: ${receipt.result.errorMessage ?? "no base signature"}`);
+  }
+  for (const signature of receipt.signatures) {
+    const { context, value } = await baseConnection.confirmTransaction(signature, "confirmed");
+    if (value.err) throw new Error(`Base settlement failed: ${JSON.stringify(value.err)}`);
+    settledSlot = Math.max(settledSlot, context.slot);
+  }
+}
+await waitForBaseOwner(pda, program.programId, settledSlot);
 ```
 
 Since `0.17.1`, `GetCommitmentSignature` throws `Transaction failed; commitment was not scheduled`
@@ -203,7 +344,11 @@ const LOCALNET_VALIDATOR = new PublicKey("mAGicPQYBMvcYveUZA5F5UNNwyHvfYh5xkLS2F
 ## Localnet Requires Validator Identity
 
 ```typescript
-const remainingAccounts = endpoint.includes("localhost")
+// mb-stack binds 127.0.0.1, so match both loopback spellings (or pass the
+// validator from explicit config instead of sniffing the URL).
+const { hostname } = new URL(endpoint);
+const isLocalnet = hostname === "localhost" || hostname === "127.0.0.1";
+const remainingAccounts = isLocalnet
   ? [{ pubkey: LOCALNET_VALIDATOR, isSigner: false, isWritable: false }]
   : [];
 ```

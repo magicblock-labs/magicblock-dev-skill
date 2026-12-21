@@ -81,7 +81,7 @@ pub fn delegate(ctx: Context<DelegateInput>, uid: String) -> Result<()> {
     // Method name is `delegate_<field_name>` based on the account field
     ctx.accounts.delegate_my_account(
         &ctx.accounts.payer,
-        &[b"seed", uid.as_bytes()],  // PDA seeds
+        &[b"seed", uid.as_bytes(), ctx.accounts.payer.key().as_ref()],  // PDA seeds
         DelegateConfig::default(),
     )?;
     Ok(())
@@ -93,11 +93,18 @@ pub fn delegate(ctx: Context<DelegateInput>, uid: String) -> Result<()> {
 pub struct DelegateInput<'info> {
     #[account(mut)]
     pub payer: Signer<'info>,
-    /// CHECK: The PDA to delegate
-    #[account(mut, del, seeds = [b"seed", uid.as_bytes()], bump)]
+    /// CHECK: The PDA to delegate. Seeds bind it to the signer, so only its owner
+    /// can delegate it.
+    #[account(mut, del, seeds = [b"seed", uid.as_bytes(), payer.key().as_ref()], bump)]
     pub my_account: AccountInfo<'info>,  // Use AccountInfo with `del` constraint
 }
 ```
+
+Restrict who can delegate, commit, and undelegate an account. With a bare `payer: Signer`, anyone
+could delegate another user's PDA, spend its 10 sponsored commits (`0xA0000000` afterwards), force
+an undelegation mid-session, or add commits whose fees are taken from the delegation deposit at
+undelegation (capped at that deposit). The snippets here bind the PDA seeds or a stored authority
+to the signer; use your program's actual authorization rule.
 
 Since SDK `0.17.1` (#288), `#[delegate]` rejects any `del` field that is not `UncheckedAccount` or
 `AccountInfo` at compile time. A typed `Account<>` would be written back after the handler, which
@@ -106,6 +113,7 @@ fails with `ExternalAccountDataModified` once SIMD-0460 direct mapping is active
 ## Commit Without Undelegating
 
 ```rust
+// `CommitState` uses the same accounts and authority constraint as `Undelegate` below.
 pub fn commit(ctx: Context<CommitState>) -> Result<()> {
     MagicIntentBundleBuilder::new(
         ctx.accounts.payer.to_account_info(),
@@ -137,7 +145,8 @@ pub fn undelegate(ctx: Context<Undelegate>) -> Result<()> {
 pub struct Undelegate<'info> {
     #[account(mut)]
     pub payer: Signer<'info>,
-    #[account(mut)]
+    // Only the account's stored authority may commit or undelegate it.
+    #[account(mut, constraint = my_account.authority == payer.key())]
     pub my_account: Account<'info, MyAccount>,
 }
 ```
@@ -211,14 +220,19 @@ pub fn initialize(ctx: Context<Initialize>) -> Result<()> {
     Ok(())
 }
 
+// TEE validator this program delegates private state to. devnet-tee's identity is shown; resolve
+// the target cluster's TEE identity with `getIdentity` on its endpoint and set it per deployment.
+pub const TEE_VALIDATOR: Pubkey = pubkey!("MTEWGuqxUpYZGFJQcp8tLN7x5v9BSeoFHYWQQ3n3xzo");
+
 pub fn delegate(ctx: Context<DelegatePrivately>) -> Result<()> {
-    let validator = ctx.accounts.validator.as_ref();
     if ctx.accounts.my_account.owner != &ephemeral_rollups_sdk::id() {
         ctx.accounts.delegate_my_account(
             &ctx.accounts.authority,
             &[ACCOUNT_SEED, ctx.accounts.authority.key().as_ref()],
             DelegateConfig {
-                validator: validator.map(|v| v.key()),
+                // Always pin the TEE. With `None` the Delegation Program falls back to
+                // the public default validator (`DEFAULT_VALIDATOR_IDENTITY`, `MAS1Dt9…`).
+                validator: Some(ctx.accounts.validator.key()),
                 ..Default::default()
             },
         )?;
@@ -253,8 +267,9 @@ pub struct DelegatePrivately<'info> {
         bump
     )]
     pub my_account: UncheckedAccount<'info>,
-    /// CHECK: Optional target TEE validator, forwarded in DelegateConfig.
-    pub validator: Option<UncheckedAccount<'info>>,
+    /// CHECK: Required target TEE validator, forwarded in DelegateConfig.
+    #[account(address = TEE_VALIDATOR)]
+    pub validator: UncheckedAccount<'info>,
 }
 
 #[account]
@@ -264,6 +279,10 @@ pub struct MyAccount {
 ```
 
 ### 2. Create the ephemeral permission on the ER
+
+Before creating the permission or writing sensitive state, verify placement: the delegation record's
+validator (bytes 8..40, see [Deriving the fee vault PDA](#deriving-the-fee-vault-pda)) or router
+`getDelegationStatus` must name the intended TEE identity, and the ER you send to must be that TEE.
 
 Derive `permission` from `[PERMISSION_SEED, my_account.key()]` under
 `PERMISSION_PROGRAM_ID`. Make creation idempotent because clients may retry ER

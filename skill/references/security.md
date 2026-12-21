@@ -123,7 +123,16 @@ Sources: [Session Keys security](https://docs.magicblock.gg/pages/tools/session-
 A successful VRF request is not fulfillment. The application outcome exists only after the callback.
 
 - Use the current scoped callback identity for the consuming program. In Anchor, apply
-  `#[vrf_callback]`; in native/Pinocchio code, validate `scoped_vrf_identity(program_id)`.
+  `#[vrf_callback]` and do not declare `vrf_program_identity` yourself; in native/Pinocchio code,
+  compare against a `const` built from the returned tuple's address,
+  `scoped_vrf_identity_const(&crate::ID).0` (wrapped with `Pubkey::new_from_array` in native code,
+  `Address::new_from_array` in Pinocchio; see vrf.md), and require the signer flag: the `is_signer` field on native `AccountInfo`,
+  `is_signer()` in Pinocchio (the address is public; the signer privilege is the proof).
+- In Pinocchio request handlers, use SDK `0.18.3` / `0.20.2` or later, whose
+  `RequestRandomnessCpi::invoke_signed` rejects any `vrf_program` other than `VRF_PROGRAM_ID`; on older
+  versions it signs with your identity PDA for whatever `vrf_program` is passed, so check it yourself.
+  On every version, require an allowlisted production oracle queue before invoking (see
+  [vrf.md](vrf.md#non-anchor-pinocchio--native-programs)).
 - Never gate a callback on a hardcoded global VRF identity such as
   `9irBy75QS2BN81FUgXuHcjqceJJRuc9oDkAe8TKVvvAw`. That check rejects every scoped (`#[vrf]`)
   fulfillment, and adding it as a `vrf_program_identity` field also disables the scoped check
