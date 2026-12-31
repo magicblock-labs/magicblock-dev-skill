@@ -112,8 +112,10 @@ address does.
 - Check the SDK code that is actually compiled: the lockfile version, `vendor/` copies, path or git
   dependencies, and `[patch]` entries. A version bump does not update a vendored copy.
 - Redeploy after upgrading. A dependency change does not fix the program that is already live.
-- Test the callback with a direct call that passes a buffer at any other address. It must fail without
-  creating the account.
+- Test the callback with a direct call whose buffer signs and is owned by the Delegation Program but sits
+  at another address, with every other input valid. It must fail on the address check (`InvalidSeeds`
+  in the SDK helpers) and create no account. A buffer that fails the signer or owner check does not
+  exercise this rule.
 
 Sources: [SDK `undelegate_account`](https://github.com/magicblock-labs/ephemeral-rollups-sdk/blob/v0.20.2/rust/sdk/src/cpi.rs) and
 [Pinocchio `undelegate`](https://github.com/magicblock-labs/ephemeral-rollups-sdk/blob/v0.20.2/rust/pinocchio/src/instruction/undelegate.rs).
