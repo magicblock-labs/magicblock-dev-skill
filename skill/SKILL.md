@@ -238,6 +238,10 @@ security. Do not present an application recommendation as a MagicBlock protocol 
 review, report each finding with its runtime, product state, label, source, consequence, and test,
 using the template in [security.md#review-output](references/security.md#review-output).
 
+Before a mainnet deploy or upgrade, apply the [security.md](references/security.md) checks to the exact
+build being deployed, including the SDK version it compiles. Custom, native, and vendored undelegation
+callbacks need the [canonical buffer check](references/security.md#undelegation-callbacks-must-verify-the-canonical-buffer).
+
 ### 4. Debug live delegation/routing failures
 
 For `InvalidWritableAccount`, missing private balances, validator mismatch, or
