@@ -97,6 +97,53 @@ program PDA to move its assets).
 
 Source: [Magic Actions — action handler instruction](https://docs.magicblock.gg/pages/ephemeral-rollups-ers/magic-actions/implementation).
 
+## Undelegation callbacks must verify the canonical buffer
+
+*Integration validation.* The undelegation callback recreates a program account from the buffer's
+bytes, and it is an ordinary instruction that anyone can call. A buffer signature and Delegation
+Program ownership do not prove that the Delegation Program started the undelegation; the buffer's
+address does.
+
+- Use `ephemeral-rollups-sdk` or `ephemeral-rollups-pinocchio` `0.16.2` or later. Their undelegation
+  helpers, and the callback that `#[ephemeral]` generates, check the canonical buffer address.
+- In a custom callback, require all three: the buffer is a signer, it is owned by the Delegation
+  Program, and its address is the PDA of `["undelegate-buffer", delegated_account]` under the
+  Delegation Program (`undelegate_buffer_pda_from_delegated_account`).
+- Check the SDK code that is actually compiled: the lockfile version, `vendor/` copies, path or git
+  dependencies, and `[patch]` entries. A version bump does not update a vendored copy.
+- Redeploy after upgrading. A dependency change does not fix the program that is already live.
+- Test the callback with a direct call whose buffer signs and is owned by the Delegation Program but sits
+  at another address, with every other input valid. It must fail on the address check (`InvalidSeeds`
+  in the SDK helpers) and create no account. A buffer that fails the signer or owner check does not
+  exercise this rule.
+
+Sources: [SDK `undelegate_account`](https://github.com/magicblock-labs/ephemeral-rollups-sdk/blob/v0.20.2/rust/sdk/src/cpi.rs) and
+[Pinocchio `undelegate`](https://github.com/magicblock-labs/ephemeral-rollups-sdk/blob/v0.20.2/rust/pinocchio/src/instruction/undelegate.rs).
+
+## A signer proves an identity, not the caller
+
+*Integration validation.* A program that receives a signer can forward it to another program by CPI. A
+handler that checks only the signer can therefore be reached through a program you do not control.
+
+- Action handlers: for effects only your program may trigger, bind `escrow_auth` to your program PDA in
+  addition to requiring the `escrow` signer. A user's `escrow_auth` does not prove that your program
+  scheduled the action, and neither does `source_program`.
+- Action callbacks: `CALLBACK_SIGNER` is shared by every program. Also require
+  `get_stack_height() == TRANSACTION_LEVEL_STACK_HEIGHT + 1`, match a pending operation in your own
+  state, and consume it once. Take the amount and recipient from that record, not from the caller (see
+  [magic-actions.md](magic-actions.md#action-callbacks-need-a-delegated-payer-and-the-fee-vault)).
+- Test each handler with a direct call, a call relayed through another program, and a replay.
+
+## Sponsors must not pay for caller-controlled value
+
+*Application policy.* A sponsor's signature authorizes every role that key holds in the transaction,
+not only the fee payment.
+
+- Reject requests in which the sponsor is also the owner, source, or token authority. Apply the same
+  mint and cluster allowlists to custom RPC URLs.
+- Limit sponsored account creation per user. The owner of a sponsored token account can close it and
+  keep the rent, then ask for it again.
+
 ## Session Keys require application-defined limits
 
 The session token binds a temporary signer to a wallet authority, target program, and validity period.
